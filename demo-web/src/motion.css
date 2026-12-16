@@ -1,0 +1,106 @@
+/* <!-- Lucian UX/UI Prompt #006 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/#006 --> */
+/* <!-- Lucian UX/UI Prompt #039 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/#039 --> */
+/* <!-- Lucian UX/UI Prompt #305 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/#305 --> */
+/* <!-- Lucian UX/UI Prompt #433 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/#433 --> */
+/* <!-- Lucian UX/UI Prompt #441 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/#441 --> */
+
+/* Page transitions only run on navigation. */
+article.same-page { animation: none }
+#cartMask { animation: veil .3s var(--ease) }
+@keyframes veil { from { opacity: 0 } }
+#sheet .cart-body { animation: drawer .45s cubic-bezier(.3,1.1,.4,1) }
+@keyframes drawer { from { transform: translateY(105%) } }
+.recipe-content, #supplyEditor .supply-card, .fold[open] > .fold-body,
+.amount-row:last-child, .tabbar .active .ico {
+  animation: appear .45s cubic-bezier(.3,1.3,.5,1) backwards;
+}
+@keyframes appear { from { opacity: 0; transform: scale(.9) translateY(8px) } }
+.same-page + .tabbar .ico { animation: none }
+#cartCount { display: inline-block }
+#cartCount.roll { animation: roll .3s cubic-bezier(.3,1.5,.5,1) }
+@keyframes roll { from { transform: translateY(60%); opacity: 0 } }
+
+.duty-control > div { position: relative; isolation: isolate }
+.duty-control > div::before {
+  content: ""; position: absolute; inset: 3px auto 3px 3px; z-index: -1;
+  width: calc(50% - 4px); border-radius: 999px; background: #e1efcf;
+  box-shadow: 0 8px 16px -10px #38241044;
+  transition: transform .5s cubic-bezier(.34,1.45,.64,1), background-color .2s var(--ease);
+}
+.duty-control > div:has(button:last-child[aria-pressed=true])::before {
+  transform: translateX(calc(100% + 2px)); background: #ffdac3;
+}
+.work-heading .duty-control button[aria-pressed=true] { background: transparent }
+
+.motion-control { position: relative; display: inline-grid; flex: none }
+.line .motion-control input[type=checkbox] {
+  position: absolute; inset: 0; margin: 0; width: 100%; height: 100%;
+  opacity: 0; cursor: inherit; z-index: 1;
+}
+.motion-control input:focus-visible + span { outline: 2px solid var(--primary); outline-offset: 3px }
+.motion-control input:disabled + span { opacity: .65 }
+.tick {
+  width: 22px; height: 22px; border-radius: 6px; background: var(--surface);
+  box-shadow: inset 0 0 0 1.75px var(--line-strong);
+  transition: background-color .2s var(--ease), box-shadow .2s var(--ease);
+}
+.tick svg { display: block; width: 100%; fill: none; stroke: white; stroke-linecap: round; stroke-linejoin: round; stroke-width: 2.5 }
+.tick path { stroke-dasharray: 22; stroke-dashoffset: 22; transition: stroke-dashoffset .12s var(--ease) }
+:checked + .tick { background: var(--accent); box-shadow: none }
+.stock-line :checked + .tick { background: #817e79 }
+:checked + .tick path { stroke-dashoffset: 0; transition: stroke-dashoffset .32s var(--ease) .08s }
+:checked + .tick.pulse { animation: bounce .5s cubic-bezier(.3,1.6,.5,1) }
+:checked + .tick.pulse path { animation: draw .32s var(--ease) .08s backwards }
+@keyframes draw { from { stroke-dashoffset: 22 } }
+@keyframes bounce { 0% { transform: scale(.8) } 45% { transform: scale(1.14) } 100% { transform: none } }
+.switch-track {
+  position: relative; width: 54px; height: 32px; border-radius: 999px; background: #d9cbbb;
+  box-shadow: inset 0 0 0 1px var(--line); transition: background-color .3s var(--ease);
+}
+.switch-track::after {
+  content: ""; position: absolute; left: 3px; top: 3px; width: 26px; height: 26px;
+  border-radius: 13px; background: white;
+  box-shadow: 0 1px 2px #0003, 0 3px 8px -2px #0004;
+  transition: transform .55s cubic-bezier(.3,1.5,.5,1), width .3s cubic-bezier(.3,1.5,.5,1);
+}
+:checked + .switch-track { background: var(--accent) }
+:checked + .switch-track::after { transform: translateX(22px) }
+.line:active .switch-track::after { width: 33px }
+.line:active :checked + .switch-track::after { transform: translateX(15px) }
+
+button.press-ink { position: relative; overflow: hidden }
+.press-ink::after {
+  content: ""; position: absolute; left: var(--press-x); top: var(--press-y);
+  width: 20px; height: 20px; margin: -10px; border-radius: 50%;
+  background: currentColor; pointer-events: none; animation: ink .75s var(--ease);
+  opacity: 0; filter: opacity(.13);
+}
+@keyframes ink { from { transform: scale(0); opacity: .9 } to { transform: scale(var(--spread)); opacity: 1 } }
+.round.ring .ico { animation: ring .9s var(--ease) }
+@keyframes ring {
+  0%,100% { transform: rotate(0) }
+  15% { transform: rotate(18deg) } 30% { transform: rotate(-15deg) }
+  45% { transform: rotate(11deg) } 60% { transform: rotate(-7deg) } 75% { transform: rotate(3deg) }
+}
+
+
+article.page-slide { animation: page-slide .32s var(--ease) both }
+@keyframes page-slide {
+  from { opacity:.35; transform:translateX(var(--slide-from)) }
+  to { opacity:1; transform:none }
+}
+.plus-pop { animation:bounce .5s cubic-bezier(.3,1.6,.5,1) }
+.shop-choice input.plus-pop:checked::before { animation:appear .45s cubic-bezier(.3,1.3,.5,1) backwards }
+
+/* #039, rotated to follow the vertical menu. */
+.category-pill {
+  position:absolute; inset:0 4px auto; pointer-events:none;
+  height:var(--pill-height); transform:translateY(var(--pill-y));
+  border-radius:999px; background:var(--surface);
+  box-shadow:0 8px 16px -10px #55321d55;
+  transition:transform .5s var(--ux-spring),height .5s var(--ux-spring);
+}
+.rail [data-category]:focus-visible { outline-offset:-3px; border-radius:999px }
+@media (forced-colors:active) {
+  .rail [aria-pressed=true] {outline:2px solid Highlight;outline-offset:-3px}
+}

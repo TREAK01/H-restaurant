@@ -1,0 +1,15 @@
+{
+  "name": "family-table-preview",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "tsc --noEmit && vite build",
+    "test": "node verify.mjs && node verify-logic.mjs"
+  },
+  "devDependencies": {
+    "vite": "^7.0.0",
+    "typescript": "^5.8.0",
+    "playwright-core": "^1.52.0"
+  }
+}

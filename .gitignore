@@ -1,0 +1,38 @@
+# Local archives, runtime data and photos
+/archives/
+/backups/
+/server/data/
+/server/uploads/
+/server/instance/
+*.db
+*.sqlite*
+*.db-wal
+*.db-shm
+*.log
+
+# Credentials and local configuration
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.p8
+*.jks
+*.keystore
+*.mobileprovision
+key.properties
+local.properties
+google-services.json
+GoogleService-Info.plist
+
+# Generated files
+node_modules/
+dist/
+build/
+.dart_tool/
+.venv/
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db
