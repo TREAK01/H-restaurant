@@ -1,9 +1,9 @@
+import { defaults, setting, custom } from './settings.mjs'
 import { createHash } from 'node:crypto'
-export const now = '2026-12-17T03:30:00Z'
-const day = '2026-12-17'
-export function check(ok, status = 409, code = 'VERSION_CONFLICT') {
-  if (!ok) throw Object.assign(new Error(code), { status, code })
-}
+import { check, day, now } from './common.mjs'
+import { catalog, validateDishes, warnings } from './catalog.mjs'
+import { syncDemand, batch, activeItems, purchase } from './procurement.mjs'
+import { personal, canCook } from './members.mjs'
 const recipe = {
   id: 'rice',
   revision_id: 'rice1',
@@ -30,6 +30,7 @@ function fixture(id, slot_label, state) {
   return {
     id,
     slot_label,
+    slot_id: id,
     state,
     local_date: day,
     booking_mode: 'daily',
@@ -41,7 +42,14 @@ function fixture(id, slot_label, state) {
 }
 export function family() {
   return {
+    ...defaults(),
     members: structuredClone(members),
+    favorites: { chef: [], guest: [] },
+    preferences: [],
+    duties: [],
+    batches: [],
+    recipes: [structuredClone(recipe)],
+    revisions: [structuredClone(recipe)],
     meals: [
       fixture('breakfast', '早餐', 'serving'),
       fixture('lunch', '午餐', 'open'),
@@ -90,35 +98,6 @@ function impact(s, b) {
   return { preview_id: createHash('sha256').update(key).digest('hex'), affected }
 }
 const closed = (m) => ['ended', 'expired'].includes(m.state)
-function syncDemand(s, m) {
-  const votes = m.votes.filter((v) => v.recipe_id === 'rice' && v.decision !== 'skipped')
-  const id = m.id + '-rice'
-  const old = s.items.find((i) => i.id === id)
-  const confirmed = m.selected === true
-  if (!votes.length && !confirmed) {
-    s.items = s.items.filter((i) => i.id !== id)
-    return
-  }
-  const total = votes.reduce((n, v) => n + v.half_units, 0)
-  const amount = total * 37500
-  const version = (old?.version ?? 0) + 1
-  const row = {
-    id,
-    meal_id: m.id,
-    version,
-    ingredient_text: '大米',
-    unit_id: 'g',
-    kind: 'auto',
-    stage: confirmed ? 'confirmed' : 'pending',
-    status: old?.status ?? 'needed',
-    demand_id: id + '-' + version,
-    review_needed: Boolean(old?.review_needed || (old?.buyer_id && old.amount_scaled !== amount)),
-    has_unknown: !total,
-    ...(total ? { amount_scaled: amount } : {}),
-    buyer_id: old?.buyer_id,
-  }
-  s.items = s.items.filter((i) => i.id !== id).concat(row)
-}
 const key = (m, user) => m.id + ':' + user
 function own(s, m, user) {
   return {
@@ -126,8 +105,8 @@ function own(s, m, user) {
     votes: m.votes.filter((v) => v.member_id === user).map(({ member_id, decision, ...v }) => v),
   }
 }
-function notify(s, m, title) {
-  for (const member of s.members)
+function notify(s, m, title, eligible = () => true) {
+  for (const member of s.members.filter(eligible))
     s.messages.push({
       id: 'msg' + s.messages.length,
       member_id: member.id,
@@ -135,9 +114,35 @@ function notify(s, m, title) {
       body: m.slot_label,
     })
 }
+function notifyOrder(s, m, newRecipes, idea = false) {
+  const first = !m.orderNotified
+  const extra = newRecipes.some(
+    (id) => !m.recommendations?.includes(id) && !m.dishes?.some((d) => d.recipe_id === id),
+  )
+  if (!newRecipes.length && !idea) return
+  m.orderNotified = true
+  if (first || extra || idea)
+    notify(
+      s,
+      m,
+      extra ? '追加待确认菜品' : idea ? '随心菜' : '有人点餐',
+      (member) => canCook(s, member.id, m.local_date) || (extra && member.roles.includes('buyer')),
+    )
+}
 function mealAction(s, m, user, op, b) {
   const mine = own(s, m, user)
   const attendance = m.attendance.find((a) => a.member_id === user)
+  if (op === 'diet-warnings:get') return warnings(s, m)
+  if (op === 'preparation:get') {
+    check(canCook(s, user, m.local_date), 403, 'ROLE_REQUIRED')
+    return {
+      version: m.version,
+      members: m.attendance.map((a) => ({
+        ...a,
+        votes: m.votes.filter((v) => v.member_id === a.member_id),
+      })),
+    }
+  }
   if (op === 'read') return m
   if (op === 'my-votes:get') return mine
   if (op === 'attendance:get')
@@ -147,6 +152,25 @@ function mealAction(s, m, user, op, b) {
       remove_recipe_ids: mine.votes.map((v) => v.recipe_id),
     }
   if (op === 'menus') return s.menus.filter((x) => x.meal_id === m.id)
+  if (op === 'reopenings') {
+    check(canCook(s, user, m.local_date), 403, 'ROLE_REQUIRED')
+    check(m.version === b.expected_version)
+    const outside = [s.schedule.lunch_to_dinner_min, s.schedule.dinner_to_breakfast_min].filter(
+      (t) => 690 >= t,
+    ).length
+    check(
+      m.manual &&
+        m.was_served &&
+        m.state === 'ended' &&
+        !s.meals.some((x) => x.state === 'serving') &&
+        (m.booking_mode === 'special' || s.meals.indexOf(m) >= outside),
+      409,
+      'CANNOT_REOPEN',
+    )
+    m.state = 'serving'
+    m.version++
+    return m
+  }
   check(!closed(m), 409, 'MEAL_CLOSED')
   if (['attendance', 'my-votes'].includes(op)) {
     check(m.state !== 'serving', 409, 'MEAL_CLOSED')
@@ -159,11 +183,11 @@ function mealAction(s, m, user, op, b) {
       attendance.planned = b.planned
     } else {
       check(attendance.planned === 'home', 409, 'NOT_HOME')
-      check(
-        b.votes.length <= 1 &&
-          b.votes.every((v) => v.recipe_id === 'rice' && v.revision_id === 'rice1' && v.half_units),
-        422,
-        'INVALID_FIELD',
+      validateDishes(s, m, b.votes, true)
+      notifyOrder(
+        s,
+        m,
+        b.votes.map((v) => v.recipe_id).filter((id) => !m.votes.some((v) => v.recipe_id === id)),
       )
       m.votes = m.votes
         .filter((v) => v.member_id !== user)
@@ -171,7 +195,7 @@ function mealAction(s, m, user, op, b) {
           b.votes.map((v) => ({
             ...v,
             member_id: user,
-            decision: m.selected ? 'accepted' : 'pending',
+            decision: m.dishes?.some((d) => d.recipe_id === v.recipe_id) ? 'accepted' : 'pending',
           })),
         )
     }
@@ -180,30 +204,34 @@ function mealAction(s, m, user, op, b) {
     syncDemand(s, m)
     return m
   }
-  check(user === 'chef' || ['idea', 'endings'].includes(op), 403, 'ROLE_REQUIRED')
+  if (op === 'actual-attendance') {
+    check(m.state === 'serving', 409, 'NOT_SERVING')
+    check(m.version === b.expected_version)
+    attendance.actual = b.actual
+    m.version++
+    return m
+  }
+  check(canCook(s, user, m.local_date) || ['idea', 'endings'].includes(op), 403, 'ROLE_REQUIRED')
   check(b.expected_version === m.version)
   if (op === 'idea') {
     check(
-      m.state === 'open' && (!m.author || m.author === user || user === 'chef'),
+      m.state === 'open' && (!m.author || m.author === user || canCook(s, user, m.local_date)),
       403,
       'ROLE_REQUIRED',
     )
+    if (b.body && b.body !== m.idea) notifyOrder(s, m, [], true)
     m.author = b.body ? m.author || user : null
     m.idea = b.body
   } else if (op === 'confirmations') {
     check(m.state !== 'serving', 409, 'MEAL_CLOSED')
-    check(
-      b.dishes.length <= 1 &&
-        b.dishes.every((d) => d.recipe_id === 'rice' && d.revision_id === 'rice1'),
-      409,
-      'RECIPE_CHANGED',
-    )
+    validateDishes(s, m, b.dishes)
     check(b.dishes.length || (b.include_idea && m.idea), 422, 'EMPTY_MENU')
-    m.selected = !!b.dishes.length
+    m.dishes = b.dishes
     m.state = 'confirmed'
     m.version++
     m.menu_version++
-    for (const v of m.votes) v.decision = m.selected ? 'accepted' : 'skipped'
+    for (const v of m.votes)
+      v.decision = m.dishes.some((d) => d.recipe_id === v.recipe_id) ? 'accepted' : 'skipped'
     syncDemand(s, m)
     notify(s, m, '菜单已确认')
     const menu = {
@@ -217,15 +245,42 @@ function mealAction(s, m, user, op, b) {
     }
     s.menus.push(menu)
     return menu
+  } else if (op === 'additions') {
+    check(m.state === 'serving', 409, 'NOT_SERVING')
+    validateDishes(s, m, b.dishes, true)
+    m.additions ??= []
+    m.additions.push(b.dishes)
+    syncDemand(s, m)
+  } else if (op === 'recommendations') {
+    check(m.state === 'open', 409, 'MEAL_CLOSED')
+    check(
+      b.recipe_ids.every((id) => s.recipes.some((r) => r.id === id && !r.retired)),
+      409,
+      'RECIPE_CHANGED',
+    )
+    m.recommendations = b.recipe_ids
+  } else if (op === 'cancellations') {
+    check(m.state === 'confirmed', 409, 'NOT_CONFIRMED')
+    m.state = 'open'
+    delete m.dishes
+    for (const v of m.votes) v.decision = 'pending'
+    syncDemand(s, m)
+    notify(s, m, '取消确认')
   } else if (op === 'services') {
     check(m.state === 'confirmed', 409, 'NOT_CONFIRMED')
-    const previous = s.meals.find((x) => x.state === 'serving')
+    if (m.local_date !== day || m.votes.some((v) => v.decision === 'pending'))
+      check(b.confirm_impact, 409, 'IMPACT_CONFIRMATION_REQUIRED')
+    const previous =
+      m.booking_mode === 'daily' &&
+      !m.custom &&
+      s.meals.find((x) => x.state === 'serving' && x.booking_mode === 'daily' && !x.custom)
     if (previous && s.schedule.end_on_next) {
       check(b.confirm_impact, 409, 'IMPACT_CONFIRMATION_REQUIRED')
       previous.state = 'ended'
       previous.version++
       m.previous = { id: previous.id, version: previous.version }
     }
+    m.was_served = true
     m.state = 'serving'
     notify(s, m, '开饭啦')
   } else if (op === 'service-cancellations') {
@@ -244,40 +299,43 @@ function mealAction(s, m, user, op, b) {
       previous.version++
     }
     delete m.previous
+    m.was_served = false
     m.state = 'confirmed'
     notify(s, m, '取消开饭')
   } else if (op === 'endings') {
-    check(m.state === 'serving', 409, 'NOT_SERVING')
+    check(m.state === 'serving' || m.booking_mode === 'special', 409, 'NOT_SERVING')
+    m.manual = true
     m.state = 'ended'
   } else check(false, 501, 'MOCK_NOT_IMPLEMENTED')
   m.version++
   return m
 }
-export function handle(s, user, method, path, b) {
+export function handle(s, user, method, path, b, q = {}) {
   const me = s.members.find((x) => x.id === user)
   check(me, 401, 'SESSION_EXPIRED')
   const [resource, id, op] = path.split('/')
   const current = () => s.meals.filter((m) => !closed(m))
   switch (resource) {
+    case 'slots':
+    case 'categories':
+    case 'units':
+      return setting(s, resource, id, op, method, b, q)
+    case 'custom-orders':
+      return custom(s, user, method, id, op, b, q)
     case 'hall':
       return {
-        meals: current().filter((m) => m.id !== 'dinner' || s.schedule.lunch_to_dinner_min <= 690),
+        meals: current()
+          .filter((m) => m.local_date === day)
+          .filter((m) => m.id !== 'dinner' || s.schedule.lunch_to_dinner_min <= 690),
         tasks: s.tasks,
         unread_count: s.messages.filter((x) => x.member_id === user && !x.read_at).length,
       }
     case 'members':
       return s.members
+    case 'duties':
+      return s.duties.filter((d) => d.local_date === (q.local_date ?? day))
     case 'me':
-      if (id === 'diets') {
-        if (method === 'put') {
-          check(b.expected_version === me.version)
-          me.keywords = b.keywords
-          me.version++
-        }
-        return { version: me.version, keywords: me.keywords }
-      }
-      if (id === 'messages' && !op) return s.messages.filter((x) => x.member_id === user)
-      break
+      return personal(s, me, method, id, op, b, q)
     case 'schedule': {
       if (method === 'get') return s.schedule
       const preview = impact(s, b)
@@ -293,11 +351,60 @@ export function handle(s, user, method, path, b) {
       return s.schedule
     }
     case 'recipes':
-      if (method === 'get' && !op && (!id || id === 'rice')) return id ? recipe : [recipe]
-      break
+      return catalog(s, { ...me, favorites: s.favorites[user] }, method, path, b, q)
     case 'meals': {
-      if (!id && method === 'get') return s.meals
-      if (!id) break
+      if (!id && method === 'get')
+        return s.meals.filter(
+          (m) =>
+            (!q.local_date || q.local_date === m.local_date) &&
+            (!q.scope ||
+              (q.scope === 'history'
+                ? closed(m)
+                : !closed(m) &&
+                  (q.scope === 'special'
+                    ? m.booking_mode === 'special'
+                    : q.scope === 'custom'
+                      ? m.custom && m.booking_mode === 'daily'
+                      : q.scope === 'current'
+                        ? m.local_date === day &&
+                          !m.custom &&
+                          m.booking_mode === 'daily' &&
+                          (m.id !== 'dinner' || s.schedule.lunch_to_dinner_min <= 690)
+                        : q.scope === 'future' && m.local_date > day))),
+        )
+      if (!id) {
+        const slot = s.slots.find((x) => x.id === b.slot_id && !x.retired)
+        check(slot && b.local_date >= day, 422, 'INVALID_FIELD')
+        const custom = slot.kind === 'custom'
+        if (b.booking_mode === 'daily') {
+          check(
+            !s.meals.some(
+              (x) =>
+                x.slot_id === slot.id &&
+                x.local_date === b.local_date &&
+                x.booking_mode === 'daily',
+            ),
+            409,
+            'ALREADY_BOOKED',
+          )
+          if (custom)
+            check(
+              b.cutoff_at &&
+                Date.parse(b.cutoff_at) > Date.parse(now) &&
+                Date.parse(b.cutoff_at) >= Date.parse(b.local_date + 'T00:00:00+08:00'),
+              422,
+              'INVALID_CUTOFF',
+            )
+        }
+        const event = {
+          ...fixture(b.booking_mode + '-' + s.meals.length, slot.label, 'open'),
+          ...b,
+          custom,
+          attendance: s.members.map((member) => ({ member_id: member.id, planned: 'home' })),
+        }
+        s.meals.push(event)
+        return event
+      }
       const m = s.meals.find((x) => x.id === id)
       check(m, 404, 'RESOURCE_NOT_FOUND')
       if (op === 'menus' && path.split('/')[3]) {
@@ -313,8 +420,10 @@ export function handle(s, user, method, path, b) {
         b,
       )
     }
+    case 'batches':
+      return batch(s, user, id, b)
     case 'items': {
-      const active = s.items.filter((x) => current().some((m) => m.id === x.meal_id))
+      const active = activeItems(s).filter((i) => !q.meal_id || i.meal_id === q.meal_id)
       if (!id) return active
       const i = active.find((x) => x.id === id)
       check(i, 404, 'RESOURCE_NOT_FOUND')
@@ -324,13 +433,7 @@ export function handle(s, user, method, path, b) {
         409,
         'PURCHASE_CHANGED',
       )
-      check(['buy', 'missing', 'available'].includes(b.action), 501, 'MOCK_NOT_IMPLEMENTED')
-      check(!i.operator || i.operator === user || b.confirmed, 409, 'CORRECTION_REQUIRED')
-      i.status = { buy: 'bought', missing: 'missing', available: 'available' }[b.action]
-      i.operator = user
-      i.buyer_id = b.action === 'buy' ? user : undefined
-      i.version++
-      return i
+      return purchase(i, user, b)
     }
     case 'tasks': {
       if (method === 'get') return s.tasks

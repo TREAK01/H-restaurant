@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { check, now } from './family.mjs'
+import { check, now } from './common.mjs'
 
 // 仅联调用已知的 1×1 测试图，不尝试解析任意用户图片。
 export const sample = Buffer.from(
@@ -28,7 +28,9 @@ export function photos(s, user, method, path, body, clock = now) {
       check(file.owner === user && !op, 404, 'RESOURCE_NOT_FOUND')
     else
       check(
-        s.photos.some((p) => p.file_id === id && Date.parse(p.expires_at) > Date.parse(clock)),
+        s.members?.some((m) => m.file_id === id) ||
+          s.revisions?.some((r) => r.file_id === id) ||
+          s.photos.some((p) => p.file_id === id && Date.parse(p.expires_at) > Date.parse(clock)),
         410,
         'PHOTO_EXPIRED',
       )
@@ -50,12 +52,19 @@ export function photos(s, user, method, path, body, clock = now) {
   const file = s.files.find((f) => f.file_id === body.file_id && f.owner === user)
   check(file && file.storage_state === 'staged', 409, 'FILE_NOT_STAGED')
   file.storage_state = 'ready'
+  const expiry = new Date(clock)
+  const date = expiry.getUTCDate()
+  expiry.setUTCDate(1)
+  expiry.setUTCMonth(expiry.getUTCMonth() + (s.settings?.purchase_photo_months ?? 12))
+  const last = new Date(expiry)
+  last.setUTCMonth(last.getUTCMonth() + 1, 0)
+  expiry.setUTCDate(Math.min(date, last.getUTCDate()))
   const photo = {
     ...body,
     id: 'ph' + s.photos.length,
     meal_id: id,
     uploader_id: user,
-    expires_at: '2027-12-17T03:30:00Z',
+    expires_at: expiry.toISOString(),
   }
   s.photos.push(photo)
   return photo

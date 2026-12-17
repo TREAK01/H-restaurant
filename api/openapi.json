@@ -8,7 +8,7 @@
   "paths": {
     "/api/v1/connection": {
       "get": {
-        "x-mock": false,
+        "x-mock": true,
         "summary": "核验家庭",
         "tags": [
           "身份"
@@ -81,7 +81,7 @@
     },
     "/api/v1/registrations": {
       "post": {
-        "x-mock": false,
+        "x-mock": true,
         "summary": "注册",
         "tags": [
           "身份"
@@ -183,7 +183,7 @@
     },
     "/api/v1/replacements": {
       "post": {
-        "x-mock": false,
+        "x-mock": true,
         "summary": "换机",
         "tags": [
           "身份"
@@ -280,7 +280,7 @@
     },
     "/api/v1/me": {
       "get": {
-        "x-mock": false,
+        "x-mock": true,
         "summary": "当前身份",
         "tags": [
           "身份"
@@ -386,7 +386,7 @@
         }
       },
       "patch": {
-        "x-mock": false,
+        "x-mock": true,
         "summary": "编辑本人",
         "tags": [
           "成员与设置"
@@ -485,7 +485,7 @@
     },
     "/api/v1/sessions/current/renewals": {
       "post": {
-        "x-mock": false,
+        "x-mock": true,
         "summary": "续期",
         "tags": [
           "身份"
@@ -565,7 +565,7 @@
     },
     "/api/v1/bindings/current/revocations": {
       "post": {
-        "x-mock": false,
+        "x-mock": true,
         "summary": "解绑",
         "tags": [
           "身份"
@@ -615,7 +615,7 @@
     },
     "/admin/api/v1/sessions": {
       "post": {
-        "x-mock": false,
+        "x-mock": true,
         "summary": "管理员登录",
         "tags": [
           "本机管理"
@@ -708,7 +708,7 @@
     },
     "/admin/api/v1/sessions/current/revocations": {
       "post": {
-        "x-mock": false,
+        "x-mock": true,
         "summary": "管理退出",
         "tags": [
           "本机管理"
@@ -767,7 +767,7 @@
     },
     "/admin/api/v1/accounts": {
       "get": {
-        "x-mock": false,
+        "x-mock": true,
         "summary": "账号列表",
         "tags": [
           "本机管理"
@@ -876,7 +876,7 @@
     },
     "/admin/api/v1/codes": {
       "get": {
-        "x-mock": false,
+        "x-mock": true,
         "summary": "码列表",
         "tags": [
           "本机管理"
@@ -988,7 +988,7 @@
         }
       },
       "post": {
-        "x-mock": false,
+        "x-mock": true,
         "summary": "签发一次性码",
         "tags": [
           "本机管理"
@@ -1143,7 +1143,7 @@
     },
     "/admin/api/v1/codes/{id}/revocations": {
       "post": {
-        "x-mock": false,
+        "x-mock": true,
         "summary": "撤销 codes",
         "tags": [
           "本机管理"
@@ -1231,7 +1231,7 @@
     },
     "/admin/api/v1/bindings/{id}/revocations": {
       "post": {
-        "x-mock": false,
+        "x-mock": true,
         "summary": "撤销 bindings",
         "tags": [
           "本机管理"
@@ -1319,7 +1319,7 @@
     },
     "/admin/api/v1/accounts/{id}": {
       "patch": {
-        "x-mock": false,
+        "x-mock": true,
         "summary": "启停账号",
         "tags": [
           "本机管理"
@@ -1445,7 +1445,7 @@
     },
     "/admin/api/v1/restores/{id}/bindings": {
       "get": {
-        "x-mock": false,
+        "x-mock": true,
         "summary": "恢复核对",
         "tags": [
           "本机管理"
@@ -1540,7 +1540,7 @@
     },
     "/admin/api/v1/restores/{id}/bindings/{binding_id}": {
       "put": {
-        "x-mock": false,
+        "x-mock": true,
         "summary": "逐台决定",
         "tags": [
           "本机管理"
@@ -1675,7 +1675,7 @@
     },
     "/admin/api/v1/restores/{id}/confirmations": {
       "post": {
-        "x-mock": false,
+        "x-mock": true,
         "summary": "确认恢复",
         "tags": [
           "本机管理"
@@ -1798,7 +1798,7 @@
     },
     "/admin/api/v1/settings": {
       "get": {
-        "x-mock": false,
+        "x-mock": true,
         "summary": "系统设置",
         "tags": [
           "本机管理"
@@ -1880,7 +1880,7 @@
         }
       },
       "patch": {
-        "x-mock": false,
+        "x-mock": true,
         "summary": "系统设置仅影响后续操作",
         "tags": [
           "本机管理"
@@ -2083,7 +2083,7 @@
     },
     "/api/v1/me/roles": {
       "put": {
-        "x-mock": false,
+        "x-mock": true,
         "summary": "本人常设分工",
         "tags": [
           "成员与设置"
@@ -2369,7 +2369,7 @@
     },
     "/api/v1/duties": {
       "get": {
-        "x-mock": false,
+        "x-mock": true,
         "summary": "当日分工",
         "tags": [
           "成员与设置"
@@ -2440,7 +2440,7 @@
     },
     "/api/v1/me/duties/{role_key}": {
       "put": {
-        "x-mock": false,
+        "x-mock": true,
         "summary": "今日状态或临时掌勺",
         "tags": [
           "成员与设置"
@@ -2844,7 +2844,7 @@
     },
     "/api/v1/slots": {
       "get": {
-        "x-mock": false,
+        "x-mock": true,
         "summary": "餐次类型列表",
         "tags": [
           "成员与设置"
@@ -2912,7 +2912,7 @@
         }
       },
       "post": {
-        "x-mock": false,
+        "x-mock": true,
         "summary": "新增餐次类型",
         "tags": [
           "成员与设置"
@@ -3032,7 +3032,7 @@
     },
     "/api/v1/slots/{id}": {
       "put": {
-        "x-mock": false,
+        "x-mock": true,
         "summary": "编辑餐次类型",
         "tags": [
           "成员与设置"
@@ -3160,7 +3160,7 @@
     },
     "/api/v1/slots/{id}/retirement": {
       "put": {
-        "x-mock": false,
+        "x-mock": true,
         "summary": "停用或恢复餐次类型",
         "tags": [
           "成员与设置"
@@ -3273,7 +3273,7 @@
     },
     "/api/v1/categories": {
       "get": {
-        "x-mock": false,
+        "x-mock": true,
         "summary": "分类列表",
         "tags": [
           "成员与设置"
@@ -3366,7 +3366,7 @@
         }
       },
       "post": {
-        "x-mock": false,
+        "x-mock": true,
         "summary": "新增分类",
         "tags": [
           "成员与设置"
@@ -3492,7 +3492,7 @@
     },
     "/api/v1/categories/{id}": {
       "put": {
-        "x-mock": false,
+        "x-mock": true,
         "summary": "编辑分类",
         "tags": [
           "成员与设置"
@@ -3626,7 +3626,7 @@
     },
     "/api/v1/categories/{id}/retirement": {
       "put": {
-        "x-mock": false,
+        "x-mock": true,
         "summary": "停用或恢复分类",
         "tags": [
           "成员与设置"
@@ -3739,7 +3739,7 @@
     },
     "/api/v1/units": {
       "get": {
-        "x-mock": false,
+        "x-mock": true,
         "summary": "单位列表",
         "tags": [
           "成员与设置"
@@ -3827,7 +3827,7 @@
         }
       },
       "post": {
-        "x-mock": false,
+        "x-mock": true,
         "summary": "新增单位",
         "tags": [
           "成员与设置"
@@ -3943,7 +3943,7 @@
     },
     "/api/v1/units/{id}": {
       "put": {
-        "x-mock": false,
+        "x-mock": true,
         "summary": "编辑单位",
         "tags": [
           "成员与设置"
@@ -4067,7 +4067,7 @@
     },
     "/api/v1/units/{id}/retirement": {
       "put": {
-        "x-mock": false,
+        "x-mock": true,
         "summary": "停用或恢复单位",
         "tags": [
           "成员与设置"
@@ -4309,7 +4309,7 @@
         }
       },
       "post": {
-        "x-mock": false,
+        "x-mock": true,
         "summary": "新建菜谱",
         "tags": [
           "菜谱"
@@ -4530,7 +4530,7 @@
     },
     "/api/v1/recipes/{id}/revisions": {
       "get": {
-        "x-mock": false,
+        "x-mock": true,
         "summary": "历史配方",
         "tags": [
           "菜谱"
@@ -4618,7 +4618,7 @@
         }
       },
       "post": {
-        "x-mock": false,
+        "x-mock": true,
         "summary": "发布新版",
         "tags": [
           "菜谱"
@@ -4784,7 +4784,7 @@
     },
     "/api/v1/recipes/{id}/revisions/{revision_id}": {
       "get": {
-        "x-mock": false,
+        "x-mock": true,
         "summary": "指定快照",
         "tags": [
           "菜谱"
@@ -4862,7 +4862,7 @@
     },
     "/api/v1/recipes/{id}/restorations": {
       "post": {
-        "x-mock": false,
+        "x-mock": true,
         "summary": "预览差异后复制旧版",
         "tags": [
           "菜谱"
@@ -4979,7 +4979,7 @@
     },
     "/api/v1/recipes/{id}/retirement": {
       "put": {
-        "x-mock": false,
+        "x-mock": true,
         "summary": "下架或上架",
         "tags": [
           "菜谱"
@@ -5092,7 +5092,7 @@
     },
     "/api/v1/me/favorites/{recipe_id}": {
       "put": {
-        "x-mock": false,
+        "x-mock": true,
         "summary": "收藏或取消",
         "tags": [
           "菜谱"
@@ -5300,7 +5300,7 @@
         }
       },
       "post": {
-        "x-mock": false,
+        "x-mock": true,
         "summary": "预约餐次",
         "tags": [
           "餐次与点餐"
@@ -5691,7 +5691,7 @@
     },
     "/api/v1/meals/{id}/actual-attendance": {
       "put": {
-        "x-mock": false,
+        "x-mock": true,
         "summary": "开饭后本人实际出席",
         "tags": [
           "餐次与点餐"
@@ -6137,7 +6137,7 @@
     },
     "/api/v1/meals/{id}/recommendations": {
       "put": {
-        "x-mock": false,
+        "x-mock": true,
         "summary": "掌勺推荐，不替家人投票",
         "tags": [
           "餐次与点餐"
@@ -6245,7 +6245,7 @@
     },
     "/api/v1/meals/{id}/diet-warnings": {
       "get": {
-        "x-mock": false,
+        "x-mock": true,
         "summary": "全家可见具体忌口冲突",
         "tags": [
           "餐次与点餐"
@@ -6337,7 +6337,7 @@
     },
     "/api/v1/meals/{id}/preparation": {
       "get": {
-        "x-mock": false,
+        "x-mock": true,
         "summary": "掌勺按人备餐",
         "tags": [
           "厨房"
@@ -6738,7 +6738,7 @@
     },
     "/api/v1/meals/{id}/cancellations": {
       "post": {
-        "x-mock": false,
+        "x-mock": true,
         "summary": "取消确认",
         "tags": [
           "厨房"
@@ -7044,7 +7044,7 @@
     },
     "/api/v1/meals/{id}/additions": {
       "post": {
-        "x-mock": false,
+        "x-mock": true,
         "summary": "用餐中掌勺追加",
         "tags": [
           "厨房"
@@ -7279,7 +7279,7 @@
     },
     "/api/v1/meals/{id}/reopenings": {
       "post": {
-        "x-mock": false,
+        "x-mock": true,
         "summary": "恢复手动结束的用餐",
         "tags": [
           "厨房"
@@ -7688,7 +7688,7 @@
     },
     "/api/v1/batches": {
       "post": {
-        "x-mock": false,
+        "x-mock": true,
         "summary": "合并采购",
         "tags": [
           "采购"
@@ -7824,7 +7824,7 @@
     },
     "/api/v1/batches/{id}/reversals": {
       "post": {
-        "x-mock": false,
+        "x-mock": true,
         "summary": "撤销未被改动的批次行",
         "tags": [
           "采购"
@@ -7946,7 +7946,7 @@
     },
     "/api/v1/custom-orders": {
       "get": {
-        "x-mock": false,
+        "x-mock": true,
         "summary": "跨餐订单",
         "tags": [
           "采购"
@@ -8085,7 +8085,7 @@
         }
       },
       "post": {
-        "x-mock": false,
+        "x-mock": true,
         "summary": "新增订单",
         "tags": [
           "采购"
@@ -8202,7 +8202,7 @@
     },
     "/api/v1/custom-orders/{id}": {
       "put": {
-        "x-mock": false,
+        "x-mock": true,
         "summary": "申请人修改待买订单",
         "tags": [
           "采购"
@@ -8327,7 +8327,7 @@
     },
     "/api/v1/custom-orders/{id}/archive": {
       "put": {
-        "x-mock": false,
+        "x-mock": true,
         "summary": "取消、归档或恢复",
         "tags": [
           "采购"
@@ -8899,7 +8899,7 @@
     },
     "/api/v1/me/messages/{id}/read": {
       "put": {
-        "x-mock": false,
+        "x-mock": true,
         "summary": "按人已读",
         "tags": [
           "大厅与消息"
@@ -9000,7 +9000,7 @@
     },
     "/api/v1/me/preferences": {
       "get": {
-        "x-mock": false,
+        "x-mock": true,
         "summary": "提醒偏好",
         "tags": [
           "大厅与消息"
@@ -9060,7 +9060,7 @@
         }
       },
       "put": {
-        "x-mock": false,
+        "x-mock": true,
         "summary": "更新一个主题",
         "tags": [
           "大厅与消息"
@@ -9174,7 +9174,7 @@
     },
     "/api/v1/me/channels/{provider}": {
       "put": {
-        "x-mock": false,
+        "x-mock": true,
         "summary": "登记或关闭本机推送",
         "tags": [
           "大厅与消息"

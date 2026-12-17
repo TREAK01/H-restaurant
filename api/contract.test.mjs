@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import SwaggerParser from '@apidevtools/swagger-parser'
-import { server } from './mock.mjs'
+import { server } from './fixture.mjs'
 import { spec } from './contract.mjs'
 import { Refresh, reconcile } from './client.mjs'
 
@@ -18,28 +18,7 @@ test('生成物、OpenAPI 结构与管理端隔离', async () => {
     }
   }
 })
-async function fixture(t) {
-  const app = server()
-  await new Promise((resolve) => app.listen(0, '127.0.0.1', resolve))
-  t.after(() => app.close())
-  return async (path, method = 'GET', data, user = 'chef', status = 200, key = randomUUID()) => {
-    const url = 'http://127.0.0.1:' + app.address().port + '/api/v1/' + path
-    const r = await fetch(url, {
-      method,
-      body: JSON.stringify(data),
-      headers: {
-        Authorization: 'Bearer ' + user,
-        'Content-Type': 'application/json',
-        'Idempotency-Key': key,
-      },
-    })
-    const payload = await r.json()
-    assert.equal(r.status, status, path + ' ' + JSON.stringify(payload))
-    assert.equal(r.headers.get('x-request-id'), payload.meta?.request_id ?? payload.request_id)
-    if (status === 201) assert.ok(r.headers.has('location'))
-    return payload.data ?? payload
-  }
-}
+import { fixture } from './fixture.mjs'
 const dish = { recipe_id: 'rice', revision_id: 'rice1' }
 const vote = (n) => ({ expected_version: 0, votes: [{ ...dish, half_units: n }] })
 const votes = 'meals/lunch/my-votes',
@@ -79,7 +58,7 @@ test('多人点餐、去重、角色、确认、采购、开饭及撤销', async
   await req(start, 'POST', { expected_version: 6, confirm_impact: true }, 'chef', 201)
   await req('meals/lunch/endings', 'POST', { expected_version: 7, confirmed: true }, 'guest')
   assert.equal((await req('items')).length, 0)
-  assert.equal((await req('me/messages')).length, 4)
+  assert.equal((await req('me/messages')).length, 5)
 })
 test('校验半份和未知字段，离席仅删除本人投票', async (t) => {
   const req = await fixture(t)
@@ -161,7 +140,14 @@ test('前台降级、事件合并及切页隔离', () => {
   assert.equal(r.tick(140000), undefined)
 })
 test('离线草稿与发送结果未知分开处理', () => {
-  const local = { restore_epoch: 'a', family: 'a', binding: 'b', member: 'm', meal: 'lunch', version: 3 }
+  const local = {
+    restore_epoch: 'a',
+    family: 'a',
+    binding: 'b',
+    member: 'm',
+    meal: 'lunch',
+    version: 3,
+  }
   const current = { ...local, online: true, state: 'open', planned: 'home' }
   for (const [patch, expected] of [
     [{}, 'await-submit'],
@@ -173,7 +159,10 @@ test('离线草稿与发送结果未知分开处理', () => {
     assert.equal(reconcile(local, { ...current, ...patch }), expected)
   }
   assert.equal(reconcile({ ...local, sent: true }, current), 'check-original-key')
-  assert.equal(reconcile({ ...local, sent: true }, { ...current, restore_epoch: 'b' }), 'manual-check')
+  assert.equal(
+    reconcile({ ...local, sent: true }, { ...current, restore_epoch: 'b' }),
+    'manual-check',
+  )
 })
 
 import { sample, checksum, photos } from './photos.mjs'
@@ -199,6 +188,7 @@ test('实拍分步传输、校验、幂等挂接和上传人隔离', async (t) =
     const resp = await send('files', user, sample)
     assert.equal(resp.status, 201)
     const { file_id } = (await resp.json()).data
+    assert.equal((await (await send('files/' + file_id, user)).json()).data.storage_state, 'staged')
     const key = randomUUID()
     if (user === 'chef') assert.equal((await send(path, 'guest', { file_id })).status, 409)
     for (let i = 0; i < 2; i++) assert.equal((await send(path, user, { file_id }, key)).status, 201)
@@ -222,6 +212,6 @@ test('到期瞬间拒绝原件、移除列表记录', () => {
 
 test('未模拟的接口明确报错，本机管理入口隔离', async (t) => {
   const req = await fixture(t)
-  await req('slots', 'GET', undefined, 'chef', 501)
+  await req('tasks?cursor=other', 'GET', undefined, 'chef', 501)
   await req('admin/api/v1/accounts', 'GET', undefined, 'chef', 404)
 })

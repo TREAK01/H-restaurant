@@ -3,7 +3,7 @@
   "private": true,
   "scripts": {
     "generate": "node contract.mjs",
-    "test": "node --test contract.test.mjs",
+    "test": "node --test acceptance.mjs",
     "start": "node mock.mjs"
   },
   "dependencies": {
