@@ -228,9 +228,19 @@ class AttendancePanel extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('${serving ? "实际出席" : "就餐登记"} · ${home.length} 人在家吃'),
-        if (home.isNotEmpty) Text(home.map(s.house.name).join('、')),
+        Text(
+          '${serving ? "实际出席" : "就餐登记"} · ${home.length} 人在家吃',
+          style: Theme.of(context).textTheme.titleMedium,
+        ),
+        if (home.isNotEmpty)
+          Text(
+            home.map(s.house.name).join('、'),
+            style: TextStyle(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
+          ),
         Wrap(
+          spacing: 6,
           children: [
             for (final a in Attendance.values)
               ChoiceChip(
@@ -276,6 +286,7 @@ class WorkPanel extends StatelessWidget {
               ),
             if (team.contains(s.user))
               Wrap(
+                spacing: 6,
                 children: [
                   for (final b in [false, true])
                     ChoiceChip(

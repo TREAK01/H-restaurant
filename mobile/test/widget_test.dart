@@ -203,8 +203,13 @@ void main() {
     await tap('打开餐次');
     expect(find.textContaining('团聚'), findsWidgets);
     await tap('大厅');
+    await tester.ensureVisible(find.text('明天早餐 · 团聚 · 等待确认'));
+    await tester.pumpAndSettle();
     await tap('明天早餐 · 团聚 · 等待确认');
-    await tester.drag(find.byType(ListView).first, const Offset(0, -300));
+    await Scrollable.ensureVisible(
+      tester.element(find.text('结束用餐')),
+      alignment: 0.5,
+    );
     await tester.pumpAndSettle();
     await tap('结束用餐');
     await tap('继续');

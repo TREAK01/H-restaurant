@@ -1,3 +1,6 @@
+import '../../../design/categories.dart';
+import '../../../design/theme.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../contract/selection.dart';
@@ -19,6 +22,7 @@ class _OrderingState extends State<Ordering> {
   PreviewSession get s => widget.session;
   TableState get row => s.rows[s.meal]!;
   String query = '', category = '全部';
+  int direction = 1;
   void edit([Recipe? r]) => Navigator.push(
     context,
     MaterialPageRoute<void>(builder: (_) => Editor(s, r)),
@@ -125,6 +129,7 @@ class _OrderingState extends State<Ordering> {
   @override
   Widget build(BuildContext context) {
     final large = MediaQuery.textScalerOf(context).scale(14) > 18;
+    final labels = ['全部', '收藏', '热门', '最近吃过', ...s.categories];
     final list = s.catalog(category, query);
     final compact = MediaQuery.viewInsetsOf(context).bottom > 0;
     return Column(
@@ -181,24 +186,15 @@ class _OrderingState extends State<Ordering> {
             children: [
               SizedBox(
                 width: large ? 100 : 78,
-                child: ListView(
-                  children: [
-                    for (final c in ['全部', '收藏', '热门', '最近吃过', ...s.categories])
-                      GestureDetector(
-                        onTap: () => setState(() => category = c),
-                        child: AnimatedContainer(
-                          duration: const Duration(milliseconds: 180),
-                          padding: const EdgeInsets.symmetric(vertical: 16),
-                          decoration: BoxDecoration(
-                            color: c == category
-                                ? Theme.of(context).colorScheme.primaryContainer
-                                : Colors.transparent,
-                            borderRadius: BorderRadius.circular(18),
-                          ),
-                          child: Text(c, textAlign: TextAlign.center),
-                        ),
-                      ),
-                  ],
+                child: Categories(
+                  labels,
+                  category,
+                  (next) => setState(() {
+                    direction = labels.indexOf(next) < labels.indexOf(category)
+                        ? -1
+                        : 1;
+                    category = next;
+                  }),
                 ),
               ),
               Expanded(
@@ -214,22 +210,30 @@ class _OrderingState extends State<Ordering> {
                               large || MediaQuery.sizeOf(context).width < 370
                               ? 1
                               : 2,
-                          mainAxisExtent: large ? 360 : 240,
+                          mainAxisExtent: large
+                              ? 388
+                              : MediaQuery.textScalerOf(context).scale(14) > 15
+                              ? 284
+                              : 250,
                           crossAxisSpacing: 6,
                           mainAxisSpacing: 8,
                         ),
                         itemCount: list.length,
                         itemBuilder: (_, i) {
                           final r = list[i];
-                          return OrderCard(
-                            r: r,
-                            row: row,
-                            session: s,
-                            edit: () => edit(
-                              s.recipes
-                                      .where((x) => x.id == r.id)
-                                      .firstOrNull ??
-                                  r,
+                          return DishArrival(
+                            i,
+                            direction,
+                            OrderCard(
+                              r: r,
+                              row: row,
+                              session: s,
+                              edit: () => edit(
+                                s.recipes
+                                        .where((x) => x.id == r.id)
+                                        .firstOrNull ??
+                                    r,
+                              ),
                             ),
                           );
                         },
@@ -242,28 +246,32 @@ class _OrderingState extends State<Ordering> {
           if (s.conflict)
             TextButton(onPressed: s.discard, child: const Text('订单已更新，丢弃草稿并刷新'))
           else
-            Wrap(
-              alignment: WrapAlignment.center,
-              children: [
-                TextButton(
-                  key: const Key('cart'),
-                  onPressed: cart,
-                  child: Text('我点的菜 · ${s.selected.length}'),
-                ),
-                if (row.enabled.contains('recommend'))
-                  OutlinedButton(
-                    onPressed: s.selected.isEmpty
-                        ? null
-                        : () => widget.run(TableAction.recommend),
-                    child: const Text('厨师推荐'),
+            Dock(
+              Wrap(
+                alignment: WrapAlignment.spaceEvenly,
+                children: [
+                  TextButton(
+                    key: const Key('cart'),
+                    onPressed: cart,
+                    child: Text('我点的菜 · ${s.selected.length}'),
                   ),
-                FilledButton(
-                  onPressed: s.dirty
-                      ? () => widget.run(TableAction.submitVotes)
-                      : null,
-                  child: Text(s.selected.isEmpty && s.dirty ? '提交撤票' : '提交点餐'),
-                ),
-              ],
+                  if (row.enabled.contains('recommend'))
+                    OutlinedButton(
+                      onPressed: s.selected.isEmpty
+                          ? null
+                          : () => widget.run(TableAction.recommend),
+                      child: const Text('厨师推荐'),
+                    ),
+                  FilledButton(
+                    onPressed: s.dirty
+                        ? () => widget.run(TableAction.submitVotes)
+                        : null,
+                    child: Text(
+                      s.selected.isEmpty && s.dirty ? '提交撤票' : '提交点餐',
+                    ),
+                  ),
+                ],
+              ),
             ),
       ],
     );

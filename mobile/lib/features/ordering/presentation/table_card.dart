@@ -1,3 +1,4 @@
+import '../../../design/plate.dart';
 import '../../../app/pictures.dart';
 
 import 'package:material_ui/material_ui.dart';
@@ -72,53 +73,115 @@ void details(BuildContext context, Recipe r, TableState row) {
 class TableCard extends StatelessWidget {
   const TableCard({
     super.key,
+    this.embedded = false,
+    this.header,
     required this.label,
     required this.row,
     required this.footer,
   });
+  final bool embedded;
+  final Widget? header;
   final String label;
   final TableState row;
   final Widget footer;
   @override
-  Widget build(BuildContext context) => Card(
-    child: Padding(
-      padding: const EdgeInsets.all(14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            '$label · ${row.phase.label}',
-            style: Theme.of(context).textTheme.titleMedium,
+  Widget build(BuildContext context) {
+    final c = Theme.of(context).colorScheme;
+    final body = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            color: row.phase == Phase.serving
+                ? c.primaryContainer
+                : c.secondaryContainer,
+            borderRadius: BorderRadius.circular(13),
           ),
-          if (row.idea.isNotEmpty) Text('随心菜 · ${row.idea}'),
-          if (row.dishes.isEmpty && row.idea.isEmpty) const Text('还没有人点菜'),
-          for (final r in row.dishes.values) ...[
-            const Divider(),
-            InkWell(
-              onTap: () => details(context, r, row),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    '${glyph(r)}  ${r.title}',
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                  Text(tally(r, row)),
-                  if (row.phase != Phase.open && !row.menu.containsKey(r.id))
-                    Text(
-                      row.phase == Phase.confirmed &&
-                              !row.skipped.contains(r.id)
-                          ? '待确认'
-                          : '未入选',
-                    ),
-                  ...comments(row, r.id),
-                ],
+          child: Row(
+            children: [
+              Icon(
+                row.phase == Phase.serving
+                    ? Icons.local_fire_department_outlined
+                    : Icons.restaurant_outlined,
+                color: row.phase == Phase.serving ? c.primary : c.secondary,
+                size: 19,
               ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  '$label · ${row.phase.label}',
+                  style: Theme.of(context).textTheme.titleMedium
+                      ?.copyWith(fontSize: 16),
+                ),
+              ),
+            ],
+          ),
+        ),
+        if (header != null)
+          Padding(padding: const EdgeInsets.only(top: 12), child: header),
+        if (row.idea.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 10),
+            child: Text('随心菜 · ${row.idea}'),
+          ),
+        if (row.dishes.isEmpty && row.idea.isEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: Text('还没有人点菜', style: TextStyle(color: c.onSurfaceVariant)),
+          ),
+        for (final r in row.dishes.values) ...[
+          const Divider(),
+          InkWell(
+            onTap: () => details(context, r, row),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Pictures.show(
+                  context,
+                  r.image,
+                  Plate(r.id, width: 56),
+                  size: 52,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        r.title,
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                      Text(
+                        tally(r, row),
+                        style: TextStyle(
+                          color: c.primary,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      if (row.phase != Phase.open &&
+                          !row.menu.containsKey(r.id))
+                        Text(
+                          row.phase == Phase.confirmed &&
+                                  !row.skipped.contains(r.id)
+                              ? '待确认'
+                              : '未入选',
+                        ),
+                      ...comments(row, r.id),
+                    ],
+                  ),
+                ),
+              ],
             ),
-          ],
-          footer,
+          ),
         ],
-      ),
-    ),
-  );
+        footer,
+      ],
+    );
+    return embedded
+        ? body
+        : Card(
+            child: Padding(padding: const EdgeInsets.all(14), child: body),
+          );
+  }
 }

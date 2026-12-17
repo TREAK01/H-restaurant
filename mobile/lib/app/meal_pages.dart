@@ -1,3 +1,6 @@
+import '../design/theme.dart';
+import '../design/plate.dart';
+import '../design/checklist.dart';
 import 'planning.dart';
 import 'personal.dart';
 import 'family_controls.dart';
@@ -30,6 +33,8 @@ class MealPages extends StatelessWidget {
   final VoidCallback onSource;
   @override
   Widget build(BuildContext context) {
+    final c = Theme.of(context).colorScheme;
+    final dark = Theme.of(context).brightness == Brightness.dark;
     final page = session.page;
     final meal = session.meal;
     final row = session.rows[meal];
@@ -78,35 +83,87 @@ class MealPages extends StatelessWidget {
           a.value.started?.millisecondsSinceEpoch ?? 0,
         );
       });
-      children.add(title('家庭餐桌'));
+      children.add(
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 4),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '合家里  /  ${session.connected ? "模拟服务" : "本地预览"}',
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: c.primary,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    Text(
+                      '你好，${session.house.name(session.user)}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.titleLarge
+                          ?.copyWith(fontSize: 25),
+                    ),
+                  ],
+                ),
+              ),
+              const Plate('pot', width: 86),
+            ],
+          ),
+        ),
+      );
+      children.add(
+        Row(
+          children: [
+            title('家庭餐桌'),
+            const Spacer(),
+            if (MediaQuery.textScalerOf(context).scale(14) < 20)
+              Text(
+                '${entries.length} 个餐次',
+                style: TextStyle(color: c.onSurfaceVariant, fontSize: 13),
+              ),
+          ],
+        ),
+      );
+
       if (entries.isEmpty) children.add(const Text('还没有人点菜'));
       for (final entry in entries) {
         final m = entry.key;
         final v = entry.value;
-        final card = Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            AttendancePanel(session, m),
-            TableCard(
-              label: session.label(m),
-              row: v,
-              footer: Wrap(
-                children: [
-                  if (v.phase == Phase.serving)
-                    link('查看采购', Destination.purchase, m),
-                  if (v.enabled.contains('submitVotes'))
-                    link('去点餐', Destination.order, m),
-                  if (v.phase == Phase.open || v.phase == Phase.confirmed)
-                    link('查看厨房', Destination.kitchen, m),
-                  if (v.enabled.contains('endMeal'))
-                    TextButton(
-                      onPressed: () => perform(m, TableAction.endMeal),
-                      child: const Text('结束用餐'),
-                    ),
-                ],
-              ),
+        final card = Card(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(15, 14, 15, 6),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TableCard(
+                  embedded: true,
+                  header: AttendancePanel(session, m),
+                  label: session.label(m),
+                  row: v,
+                  footer: Wrap(
+                    alignment: WrapAlignment.end,
+                    children: [
+                      if (v.phase == Phase.serving)
+                        link('查看采购', Destination.purchase, m),
+                      if (v.enabled.contains('submitVotes'))
+                        link('去点餐', Destination.order, m),
+                      if (v.phase == Phase.open || v.phase == Phase.confirmed)
+                        link('查看厨房', Destination.kitchen, m),
+                      if (v.enabled.contains('endMeal'))
+                        TextButton(
+                          onPressed: () => perform(m, TableAction.endMeal),
+                          child: const Text('结束用餐'),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
             ),
-          ],
+          ),
         );
         children.add(
           entry == entries.first
@@ -208,11 +265,14 @@ class MealPages extends StatelessWidget {
             if (!session.pair.contains(meal)) meal,
             ...session.pair,
           })
-            ChoiceChip(
-              label: Text(session.label(m)),
-              showCheckmark: false,
-              selected: meal == m,
-              onSelected: (_) => navigate(page, m),
+            Padding(
+              padding: const EdgeInsets.only(right: 6),
+              child: ChoiceChip(
+                label: Text(session.label(m)),
+                showCheckmark: false,
+                selected: meal == m,
+                onSelected: (_) => navigate(page, m),
+              ),
             ),
         ],
       );
@@ -289,7 +349,25 @@ class MealPages extends StatelessWidget {
       } else {
         children.addAll([
           WorkPanel(session, 'buyer'),
-          title('采购清单'),
+          Row(
+            children: [
+              Expanded(child: title('采购清单')),
+              Builder(
+                builder: (_) {
+                  final items = [
+                    ...row.needs.where((n) => n.confirmed),
+                    ...session.house.custom,
+                  ];
+                  return items.isEmpty
+                      ? const SizedBox.shrink()
+                      : ProgressRing(
+                          items.where((n) => n.ready && !n.review).length,
+                          items.length,
+                        );
+                },
+              ),
+            ],
+          ),
           photoStrip(context, session, meal),
           combinedPurchases(context, session),
           Text('${session.label(meal)} · ${row.phase.label}'),
@@ -330,13 +408,14 @@ class MealPages extends StatelessWidget {
               .firstOrNull;
           children.add(
             Card(
+              key: ValueKey(need.id),
               color: done
-                  ? const Color(0xffefeeec)
+                  ? c.surfaceContainer
                   : own
-                  ? const Color(0xffece5fb)
+                  ? Color(dark ? 0xff423552 : 0xffece5fb)
                   : confirmed
-                  ? const Color(0xffe7f1df)
-                  : const Color(0xffffead1),
+                  ? c.secondaryContainer
+                  : Color(dark ? 0xff523a21 : 0xffffead1),
               child: Padding(
                 padding: const EdgeInsets.all(12),
                 child: Column(
@@ -349,11 +428,18 @@ class MealPages extends StatelessWidget {
                           ? '已确认 · 参考用量'
                           : '待确认 · 暂不购买',
                     ),
-                    Text(
+                    PurchaseTitle(
                       '${need.ingredient}  ${need.quantity}',
-                      style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                        decoration: done ? TextDecoration.lineThrough : null,
-                      ),
+                      done,
+                      !editable ||
+                              need.review ||
+                              done && need.actor != session.user.name
+                          ? null
+                          : () => perform(
+                              meal,
+                              done ? TableAction.undo : TableAction.buy,
+                              item: need,
+                            ),
                     ),
                     if (need.note.isNotEmpty) Text(need.note),
                     if (own && need.owner == session.user.name)
@@ -437,14 +523,11 @@ class MealPages extends StatelessWidget {
           child: ListView(
             key: PageStorageKey((page, meal, session.user)),
             padding: const EdgeInsets.all(14),
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
             children: children,
           ),
         ),
-        if (footer != null)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 6, 16, 8),
-            child: SizedBox(width: double.infinity, child: footer),
-          ),
+        if (footer != null) Dock(footer),
       ],
     );
   }

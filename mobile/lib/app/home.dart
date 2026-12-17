@@ -1,3 +1,4 @@
+import '../design/theme.dart';
 import '../data/archive.dart';
 import 'family_controls.dart';
 
@@ -34,6 +35,8 @@ class _HomeState extends State<Home> {
   }
 
   bool prompting = false;
+  int lastPage = 0;
+  bool forward = true;
   static const icons = [
     Icons.home_outlined,
     Icons.restaurant_menu,
@@ -233,6 +236,13 @@ class _HomeState extends State<Home> {
     listenable: session,
     builder: (context, child) {
       final page = session.page;
+      if (lastPage != page.index) {
+        forward = page.index > lastPage;
+        lastPage = page.index;
+      }
+      final now = session.rows.isEmpty ? widget.clock() : session.schedule.now;
+      final c = Theme.of(context).colorScheme;
+
       final large = MediaQuery.textScalerOf(context).scale(14) > 18;
       return PopScope(
         canPop: page == Destination.hall,
@@ -243,7 +253,22 @@ class _HomeState extends State<Home> {
           appBar: AppBar(
             title: Text(page.label),
             actions: [
-              if (!large) Text(session.connected ? '模拟' : '本地'),
+              if (!large)
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 6,
+                  ),
+                  decoration: BoxDecoration(
+                    color: c.surfaceContainer,
+                    borderRadius: BorderRadius.circular(22),
+                  ),
+                  child: Text(
+                    '${now.month}月${now.day}日 周${"一二三四五六日"[now.weekday - 1]}',
+                    style: TextStyle(fontSize: 13, color: c.onSurfaceVariant),
+                  ),
+                ),
+
               if (session.rows.isNotEmpty)
                 IconButton(
                   tooltip: '消息中心',
@@ -283,13 +308,13 @@ class _HomeState extends State<Home> {
 
               IconButton(
                 onPressed: session.busy ? null : session.refresh,
-                icon: const Icon(Icons.refresh),
+                icon: Icon(Icons.refresh, size: 21, color: c.onSurfaceVariant),
                 tooltip: '刷新',
               ),
               TextButton(
                 onPressed: () => navigate(Destination.profile),
                 child: SizedBox(
-                  width: 54,
+                  width: large ? 36 : 48,
                   child: Text(
                     session.house.name(session.user),
                     maxLines: 1,
@@ -299,22 +324,24 @@ class _HomeState extends State<Home> {
               ),
             ],
           ),
-          bottomNavigationBar: NavigationBar(
-            labelBehavior: large
-                ? NavigationDestinationLabelBehavior.alwaysHide
-                : NavigationDestinationLabelBehavior.alwaysShow,
-            selectedIndex: page.index,
-            onDestinationSelected: (index) =>
-                navigate(Destination.values[index]),
-            destinations: [
-              for (final tab in Destination.values)
-                NavigationDestination(
-                  icon: Icon(icons[tab.index]),
-                  label: tab.label,
-                  tooltip: tab.label,
+          bottomNavigationBar: MediaQuery.viewInsetsOf(context).bottom > 0
+              ? null
+              : NavigationBar(
+                  labelBehavior: large
+                      ? NavigationDestinationLabelBehavior.alwaysHide
+                      : NavigationDestinationLabelBehavior.alwaysShow,
+                  selectedIndex: page.index,
+                  onDestinationSelected: (index) =>
+                      navigate(Destination.values[index]),
+                  destinations: [
+                    for (final tab in Destination.values)
+                      NavigationDestination(
+                        icon: Icon(icons[tab.index]),
+                        label: tab.label,
+                        tooltip: tab.label,
+                      ),
+                  ],
                 ),
-            ],
-          ),
           body: SafeArea(
             child: Column(
               children: [
@@ -335,11 +362,17 @@ class _HomeState extends State<Home> {
                     absorbing: session.busy,
                     child: session.rows.isEmpty
                         ? const Center(child: Text('正在读取餐桌'))
-                        : MealPages(
-                            session: session,
-                            navigate: navigate,
-                            perform: perform,
-                            onSource: source,
+                        : ClipRect(
+                            child: PageArrival(
+                              key: ValueKey(page),
+                              forward: forward,
+                              child: MealPages(
+                                session: session,
+                                navigate: navigate,
+                                perform: perform,
+                                onSource: source,
+                              ),
+                            ),
                           ),
                   ),
                 ),

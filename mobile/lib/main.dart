@@ -35,6 +35,7 @@ class HejialiApp extends StatelessWidget {
     builder: (_, child) => Pictures(archive: archive, child: child!),
     debugShowCheckedModeBanner: false,
     theme: familyTheme(),
+    darkTheme: familyTheme(dark: true),
     home: Home(clock: clock, archive: archive),
   );
 }

@@ -1,7 +1,7 @@
 name: hejiali
 description: 合家里家庭客户端
 publish_to: none
-version: 0.6.0+6
+version: 0.7.0+7
 environment:
   sdk: ^3.14.3
 dependencies:

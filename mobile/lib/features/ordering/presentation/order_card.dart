@@ -1,3 +1,5 @@
+import '../../../design/plate.dart';
+import '../../../design/theme.dart';
 import '../../../app/pictures.dart';
 
 import 'package:material_ui/material_ui.dart';
@@ -55,36 +57,54 @@ class OrderCard extends StatelessWidget {
           child: Column(
             mainAxisAlignment: MainAxisAlignment.spaceEvenly,
             children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Pictures.show(
-                    context,
-                    r.image,
-                    Text(
-                      glyph(r),
-                      style: const TextStyle(fontSize: 30),
-                      textScaler: TextScaler.noScaling,
-                    ),
-                    size: 43,
-                  ),
-                  button(
-                    session.house.favorites[session.user]!.contains(id)
-                        ? '取消收藏'
-                        : '收藏菜谱',
-                    session.house.favorites[session.user]!.contains(id)
-                        ? Icons.favorite
-                        : Icons.favorite_border,
-                    () => session.change(
-                      (h) => h.favorite(
-                        session.user,
-                        id,
-                        !h.favorites[session.user]!.contains(id),
+              SizedBox(
+                height: 70,
+                width: double.infinity,
+                child: Stack(
+                  alignment: const Alignment(-.45, 0),
+                  children: [
+                    Positioned.fill(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: hot
+                              ? colors.primaryContainer
+                              : colors.surfaceContainer,
+                          borderRadius: BorderRadius.circular(14),
+                        ),
                       ),
                     ),
-                    'fav',
-                  ),
-                ],
+                    Pictures.show(
+                      context,
+                      r.image,
+                      Plate(id, width: 74),
+                      size: 70,
+                    ),
+                    Positioned(
+                      right: 0,
+                      top: 0,
+                      child: Material(
+                        color: colors.surface.withValues(alpha: .94),
+                        shape: const CircleBorder(),
+                        child: button(
+                          session.house.favorites[session.user]!.contains(id)
+                              ? '取消收藏'
+                              : '收藏菜谱',
+                          session.house.favorites[session.user]!.contains(id)
+                              ? Icons.favorite
+                              : Icons.favorite_border,
+                          () => session.change(
+                            (h) => h.favorite(
+                              session.user,
+                              id,
+                              !h.favorites[session.user]!.contains(id),
+                            ),
+                          ),
+                          'fav',
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
               Text(
                 r.title,
@@ -118,15 +138,20 @@ class OrderCard extends StatelessWidget {
                   ),
                 )
               else
-                const Text('共享菜'),
-              FilledButton.tonal(
+                const SizedBox(height: 40, child: Center(child: Text('共享菜'))),
+              FilledButton(
                 key: Key('add-$id'),
                 onPressed: () => session.add(r),
                 style: FilledButton.styleFrom(
+                  backgroundColor: added ? colors.secondary : colors.primary,
+                  foregroundColor: added
+                      ? colors.onSecondary
+                      : colors.onPrimary,
+                  minimumSize: const Size(106, 39),
                   padding: const EdgeInsets.symmetric(horizontal: 10),
                 ),
                 child: AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 180),
+                  duration: motion(context, 220),
                   child: Text(
                     added
                         ? '✓ 已点'
