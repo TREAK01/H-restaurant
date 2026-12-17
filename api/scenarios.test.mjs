@@ -297,3 +297,49 @@ test('购买后数量变化仍保留购买人，可复核并撤销本人标记',
   assert.equal(checked.review_needed, false)
   assert.equal((await mark(checked, 'undo')).status, 'needed')
 })
+
+test('1.1 大厅分餐、角色动作、消息定位和历史署名', async (t) => {
+  const req = await fixture(t)
+  const hall = await req('hall')
+  assert.equal(hall.current_meal_id, 'breakfast')
+  assert.equal(hall.default_order_meal_id, 'lunch')
+  await req('meals/lunch/recommendations', 'PUT', { expected_version: 1, recipe_ids: ['rice'] })
+  const vote = await req('meals/lunch/my-votes', 'PUT', order, 'guest')
+  assert.deepEqual(vote.recommended_recipe_ids, ['rice'])
+  assert.ok(!vote.allowed_actions.includes('confirmMenu'))
+  const confirm = await req(
+    'meals/lunch/confirmations',
+    'POST',
+    { expected_version: 3, dishes: [rice] },
+    'chef',
+    201,
+  )
+  const meal = await req('meals/lunch')
+  assert.equal(meal.active_menu_id, confirm.menu_id)
+  assert.ok(meal.allowed_actions.includes('serve'))
+  assert.equal(meal.service_impact.previous_meal_id, 'breakfast')
+  const msg = (await req('me/messages', 'GET', undefined, 'guest'))[0]
+  assert.deepEqual(msg.target, { page: 'hall', meal_id: 'lunch', menu_id: confirm.menu_id })
+  const [row] = await req('items')
+  const bought = await req(
+    'items/' + row.id + '/purchases',
+    'POST',
+    { action: 'buy', expected_version: row.version, demand_id: row.demand_id },
+    'guest',
+    201,
+  )
+  await req('me', 'PATCH', { expected_version: 1, nickname: '新昵称' }, 'guest')
+  const history = await req('items/' + row.id)
+  assert.equal(history.buyer_name, '阿远')
+  assert.equal(history.history[0].actor_name, '阿远')
+  assert.equal(history.operation_id, bought.operation_id)
+  assert.equal((await req('meals/lunch')).votes[0].display_name, '阿远')
+  await req(
+    'meals/lunch/services',
+    'POST',
+    { expected_version: 4, confirm_impact: true },
+    'chef',
+    201,
+  )
+  assert.equal((await req('hall')).default_order_meal_id, 'dinner')
+})

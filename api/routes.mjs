@@ -372,7 +372,21 @@ put(
   obj({ ...version, action: choice('cancel', 'archive', 'restore') }),
 )
 tag = '大厅与消息'
-get('/hall', '大厅分区', obj({ meals: list(meal), tasks: list(task), unread_count: num }, [], true))
+get(
+  '/hall',
+  '大厅分区',
+  obj(
+    {
+      meals: list(meal),
+      tasks: list(task),
+      unread_count: num,
+      current_meal_id: { ...str, nullable: true },
+      default_order_meal_id: { ...str, nullable: true },
+    },
+    ['current_meal_id', 'default_order_meal_id'],
+    true,
+  ),
+)
 get('/tasks', '普通任务列表', list(task), { ...page, state: choice('open', 'done') })
 post('/tasks', '发布任务', task, obj({ title: str }), 201)
 put('/tasks/{id}', '完成或重新打开', task, obj({ ...version, state: choice('open', 'done') }))

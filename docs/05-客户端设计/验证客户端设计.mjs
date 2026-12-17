@@ -19,7 +19,7 @@ test('接口基线、页面动作、权限边界', (t) => {
   const expected = new Set(),
     names = new Set()
   let admin = 0
-  assert.equal(api.info.version, '1.0.0')
+  assert.equal(api.info.version, '1.1.0')
   for (const [path, methods] of Object.entries(api.paths)) {
     for (const [method, op] of Object.entries(methods)) {
       if (path.startsWith('/admin/')) {

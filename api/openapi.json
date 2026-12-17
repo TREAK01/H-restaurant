@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "合家里 · 接口规范",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "description": "本文件合并展示两套服务。管理端仅本机独立监听。WSS /api/v1/changes 帧见 Change。"
   },
   "paths": {
@@ -8481,6 +8481,16 @@
                         "unread_count": {
                           "type": "integer",
                           "minimum": 0
+                        },
+                        "current_meal_id": {
+                          "type": "string",
+                          "minLength": 1,
+                          "nullable": true
+                        },
+                        "default_order_meal_id": {
+                          "type": "string",
+                          "minLength": 1,
+                          "nullable": true
                         }
                       },
                       "additionalProperties": true,
@@ -10071,6 +10081,10 @@
           "note": {
             "type": "string"
           },
+          "display_name": {
+            "type": "string",
+            "minLength": 1
+          },
           "member_id": {
             "type": "string",
             "minLength": 1
@@ -10138,6 +10152,48 @@
           "menu_version": {
             "type": "integer",
             "minimum": 0
+          },
+          "active_menu_id": {
+            "type": "string",
+            "minLength": 1,
+            "nullable": true
+          },
+          "recommended_recipe_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "allowed_actions": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "service_impact": {
+            "type": "object",
+            "properties": {
+              "other_date": {
+                "type": "boolean"
+              },
+              "pending_count": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "previous_meal_id": {
+                "type": "string",
+                "minLength": 1,
+                "nullable": true
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "other_date",
+              "pending_count",
+              "previous_meal_id"
+            ]
           },
           "attendance": {
             "type": "array",
@@ -10303,6 +10359,53 @@
             "type": "string",
             "minLength": 1
           },
+          "buyer_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "operation_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "operator_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "history": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "operation_id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "actor": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "actor_name": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "needed",
+                    "bought",
+                    "missing",
+                    "available"
+                  ]
+                }
+              },
+              "additionalProperties": true,
+              "required": [
+                "operation_id",
+                "actor",
+                "status"
+              ]
+            }
+          },
           "meal_id": {
             "type": "string",
             "minLength": 1
@@ -10377,6 +10480,41 @@
           "read_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "target": {
+            "type": "object",
+            "properties": {
+              "page": {
+                "type": "string",
+                "enum": [
+                  "hall",
+                  "order",
+                  "kitchen",
+                  "purchase",
+                  "profile"
+                ]
+              },
+              "meal_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "menu_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "item_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "task_id": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "page"
+            ]
           }
         },
         "additionalProperties": true,

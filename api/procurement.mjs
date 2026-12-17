@@ -82,21 +82,27 @@ function snapshot(i) {
     status: i.status,
     buyer_id: i.buyer_id,
     operator: i.operator,
+    operator_name: i.operator_name,
+    buyer_name: i.buyer_name,
     operation_id: i.operation_id,
   }
 }
-export function mark(i, user, status) {
+export function mark(s, i, user, status) {
+  const actor_name = s.members.find((m) => m.id === user).nickname
   i.history ??= []
   i.history.push({
     operation_id: i.id + '-p' + (i.version + 1),
     before: snapshot(i),
     actor: user,
+    actor_name,
     status,
     demand_id: i.demand_id,
     amount_scaled: i.amount_scaled,
   })
   i.status = status
   i.buyer_id = status === 'bought' ? user : undefined
+  i.operator_name = actor_name
+  i.buyer_name = status === 'bought' ? actor_name : undefined
   i.operator = user
   i.version++
   i.operation_id = i.id + '-p' + i.version
@@ -143,14 +149,14 @@ export function batch(s, user, id, b) {
   const batch_id = 'batch-' + s.batches.length
   const rows = items.map((i) => {
     const before = snapshot(i)
-    mark(i, user, 'bought')
+    mark(s, i, user, 'bought')
     return { id: i.id, version: i.version, before }
   })
   s.batches.push({ id: batch_id, rows })
   return { batch_id, items }
 }
 
-export function purchase(i, user, b) {
+export function purchase(s, i, user, b) {
   if (b.action === 'review') {
     check(i.review_needed, 409, 'REVIEW_NOT_REQUIRED')
     i.review_needed = false
@@ -177,6 +183,6 @@ export function purchase(i, user, b) {
     available: 'available',
     correct: b.next_status,
   }[b.action]
-  mark(i, user, status)
+  mark(s, i, user, status)
   return i
 }
