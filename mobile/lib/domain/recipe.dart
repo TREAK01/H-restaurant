@@ -17,11 +17,13 @@ class Recipe {
     this.category,
     this.parts, {
     this.individual = false,
+    this.image,
     this.instructions = '',
     this.notes = '',
     this.version = 1,
   });
   final String id, revision, title, category, instructions, notes;
+  final String? image;
   final int version;
   final List<Part> parts;
   final bool individual;
@@ -32,6 +34,7 @@ class Recipe {
     category,
     List.unmodifiable(parts),
     individual: individual,
+    image: image,
     instructions: instructions,
     notes: notes,
     version: number,

@@ -1,3 +1,5 @@
+import '../../../app/pictures.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../contract/selection.dart';
@@ -33,6 +35,7 @@ void details(BuildContext context, Recipe r, TableState row) {
       content: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          Pictures.show(ctx, r.image, const SizedBox.shrink()),
           Text('${r.category} · ${r.individual ? "按份" : "共享菜"}'),
           for (final seasoning in [false, true])
             if (r.parts.any((p) => p.seasoning == seasoning)) ...[
@@ -102,7 +105,12 @@ class TableCard extends StatelessWidget {
                   ),
                   Text(tally(r, row)),
                   if (row.phase != Phase.open && !row.menu.containsKey(r.id))
-                    Text(row.phase == Phase.confirmed ? '待确认' : '未入选'),
+                    Text(
+                      row.phase == Phase.confirmed &&
+                              !row.skipped.contains(r.id)
+                          ? '待确认'
+                          : '未入选',
+                    ),
                   ...comments(row, r.id),
                 ],
               ),

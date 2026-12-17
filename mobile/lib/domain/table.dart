@@ -51,12 +51,46 @@ class Need {
   final bool confirmed, unknown;
   final String? buyer, name, operation;
   final bool review;
+  bool get ready => status == 'bought' || status == 'available';
+  bool get mergeable => confirmed && due == null && !review && !ready;
+  Need transition(
+    int v, {
+    String? op,
+    Member? by,
+    String? nickname,
+    Need? before,
+  }) {
+    final old = before ?? this;
+    return Need(
+      id: id,
+      version: v,
+      demand: demand,
+      amount: amount,
+      ingredient: ingredient,
+      unit: unit,
+      confirmed: confirmed,
+      unknown: unknown,
+      due: due,
+      note: note,
+      owner: owner,
+      status: by == null ? old.status : 'bought',
+      operation: op ?? old.operation,
+      actor: by?.name ?? old.actor,
+      buyer: by?.name ?? old.buyer,
+      name: nickname ?? old.name,
+      review: old.review,
+    );
+  }
+
   String get quantity =>
       amount == 0 ? '适量' : '${decimal(amount)} $unit${unknown ? " + 适量" : ""}';
 }
 
 class TableState {
   const TableState({
+    this.started,
+    this.served = false,
+    this.skipped = const {},
     this.names = const {},
     this.planned = const {},
     this.actual = const {},
@@ -77,6 +111,9 @@ class TableState {
       ? actual[u] ?? planned[u] ?? Attendance.home
       : planned[u] ?? Attendance.home;
   final Map<Member, String> names;
+  final DateTime? started;
+  final bool served;
+  final Set<String> skipped;
   final Phase phase;
   final int version, ownVersion;
   final Map<Member, Basket> orders;
@@ -96,11 +133,12 @@ class TableState {
       if (e.value.containsKey(id)) e.key: e.value[id]!,
   };
   int total(String id) => votesFor(id).values.fold(0, (n, v) => n + v.halves);
-  void checkRevisions(Iterable<Recipe> catalog) {
+  void checkRevisions(Iterable<Recipe> catalog, [Set<String>? ids]) {
     final current = {for (final r in catalog) r.id: r, ...menu};
     for (final entry in orders.entries) {
       for (final vote in entry.value.values) {
         final r = vote.recipe;
+        if (ids != null && !ids.contains(r.id)) continue;
         if (current[r.id]?.revision != r.revision) {
           throw TableError(
             '${r.title}已修订，请${names[entry.key] ?? entry.key.label}在点餐页更新这道菜并重新提交。',
@@ -112,7 +150,7 @@ class TableState {
 
   bool get hasPending =>
       phase == Phase.confirmed &&
-      dishes.keys.any((id) => !menu.containsKey(id));
+      dishes.keys.any((id) => !menu.containsKey(id) && !skipped.contains(id));
 }
 
 enum TableAction {
@@ -142,6 +180,7 @@ abstract class TableStore extends Household {
     TableState seen,
     TableAction action, {
     Basket votes = const {},
+    Set<String>? menuIds,
     Need? item,
     String idea = "",
   });

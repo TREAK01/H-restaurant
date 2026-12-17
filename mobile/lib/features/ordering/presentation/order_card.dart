@@ -1,3 +1,5 @@
+import '../../../app/pictures.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../contract/selection.dart';
@@ -53,10 +55,36 @@ class OrderCard extends StatelessWidget {
           child: Column(
             mainAxisAlignment: MainAxisAlignment.spaceEvenly,
             children: [
-              Text(
-                glyph(r),
-                style: const TextStyle(fontSize: 32),
-                textScaler: TextScaler.noScaling,
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Pictures.show(
+                    context,
+                    r.image,
+                    Text(
+                      glyph(r),
+                      style: const TextStyle(fontSize: 30),
+                      textScaler: TextScaler.noScaling,
+                    ),
+                    size: 43,
+                  ),
+                  button(
+                    session.house.favorites[session.user]!.contains(id)
+                        ? '取消收藏'
+                        : '收藏菜谱',
+                    session.house.favorites[session.user]!.contains(id)
+                        ? Icons.favorite
+                        : Icons.favorite_border,
+                    () => session.change(
+                      (h) => h.favorite(
+                        session.user,
+                        id,
+                        !h.favorites[session.user]!.contains(id),
+                      ),
+                    ),
+                    'fav',
+                  ),
+                ],
               ),
               Text(
                 r.title,

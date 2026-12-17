@@ -125,15 +125,7 @@ class _OrderingState extends State<Ordering> {
   @override
   Widget build(BuildContext context) {
     final large = MediaQuery.textScalerOf(context).scale(14) > 18;
-    final recipes = {for (final r in s.recipes) r.id: r, ...row.menu}.values
-        .where(
-          (r) =>
-              r.matches(query) && (category == '全部' || category == r.category),
-        );
-    final list = [
-      for (final hot in [true, false])
-        ...recipes.where((r) => row.recommended.contains(r.id) == hot),
-    ];
+    final list = s.catalog(category, query);
     final compact = MediaQuery.viewInsetsOf(context).bottom > 0;
     return Column(
       children: [
@@ -191,7 +183,7 @@ class _OrderingState extends State<Ordering> {
                 width: large ? 100 : 78,
                 child: ListView(
                   children: [
-                    for (final c in ['全部', ...s.categories])
+                    for (final c in ['全部', '收藏', '热门', '最近吃过', ...s.categories])
                       GestureDetector(
                         onTap: () => setState(() => category = c),
                         child: AnimatedContainer(

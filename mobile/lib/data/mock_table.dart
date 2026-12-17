@@ -11,6 +11,105 @@ typedef Json = Map<String, dynamic>;
 class MockTable extends TableStore {
   MockTable({this.port = 8173});
   final int port;
+  int _scheduleVersion = 1;
+  @override
+  Future<void> favorite(Member u, String id, bool on) async {
+    await _send(u, 'me/favorites/$id', method: 'PUT', body: {'favorite': on});
+  }
+
+  @override
+  Future<Impact> preview(Member user, Timing timing) async {
+    timing.validate();
+    final data = await _send(
+      user,
+      'schedule/previews',
+      method: 'POST',
+      body: {...timing.fields, 'expected_version': _scheduleVersion},
+    );
+    return (
+      token: data['preview_id'] as String,
+      changes: {
+        for (final c in data['affected'])
+          c['meal_id'] as String: c['to_state'] == 'ended' ? '结束' : '过期',
+      },
+    );
+  }
+
+  @override
+  Future<void> applyTime(Member user, Timing timing, String token) async {
+    await _send(
+      user,
+      'schedule',
+      method: 'PUT',
+      body: {
+        ...timing.fields,
+        'expected_version': _scheduleVersion,
+        'preview_id': token,
+        'confirmed': true,
+      },
+    );
+  }
+
+  @override
+  Future<void> archiveOrder(
+    Member user,
+    Need item, {
+    bool restore = false,
+  }) async {
+    await _send(
+      user,
+      'custom-orders/${item.id}/archive',
+      method: 'PUT',
+      body: {
+        'expected_version': item.version,
+        'action': restore
+            ? 'restore'
+            : item.ready
+            ? 'archive'
+            : 'cancel',
+      },
+    );
+  }
+
+  @override
+  Future<void> merge(Member user, Map<Meal, Need> items) async {
+    final data = await _send(
+      user,
+      'batches',
+      method: 'POST',
+      body: {
+        'items': [
+          for (final n in items.values)
+            {
+              'item_id': n.id,
+              'demand_id': n.demand,
+              'expected_version': n.version,
+            },
+        ],
+      },
+    );
+    batches.insert(0, (
+      id: data['batch_id'] as String,
+      title: items.values.first.ingredient,
+      buyer: user,
+      versions: {
+        for (final i in data['items']) i['id'] as String: i['version'] as int,
+      },
+    ));
+  }
+
+  @override
+  Future<int> reverse(Member user, Batch batch) async {
+    final data = await _send(
+      user,
+      'batches/${batch.id}/reversals',
+      method: 'POST',
+      body: {'confirmed': true},
+    );
+    batches.remove(batch);
+    return (data['reversed'] as List).length;
+  }
+
   final _prefVersions = <String, int>{};
   final _unitIds = <String, String>{};
   @override
@@ -168,12 +267,19 @@ class MockTable extends TableStore {
   }
 
   @override
-  Future<void> request(Member user, Request order) async {
+  Future<void> request(
+    Member user,
+    Request order, {
+    Need? previous,
+    bool duplicate = false,
+  }) async {
     await _send(
       user,
-      'custom-orders',
-      method: 'POST',
+      previous == null ? 'custom-orders' : 'custom-orders/${previous.id}',
+      method: previous == null ? 'POST' : 'PUT',
       body: {
+        if (previous != null) 'expected_version': previous.version,
+        'allow_duplicate': duplicate,
         'name': order.title,
         'amount_scaled': order.amount,
         'unit_id': _unitIds[order.unit] ?? order.unit,
@@ -328,6 +434,9 @@ class MockTable extends TableStore {
         "recipes/${v['recipe_id']}/revisions/${v['revision_id']}",
       ),
     );
+    final clock = await _send(user, 'schedule');
+    final saved = await _send(user, 'recipes?favorite=true') as List;
+    final history = await _send(user, 'custom-orders?archived=true') as List;
     final items = (await _send(user, 'items') as List).cast<Json>();
     final meals = (await _send(user, 'meals') as List).cast<Json>();
     final result = <Meal, TableState>{};
@@ -386,6 +495,11 @@ class MockTable extends TableStore {
       result[meal] = TableState(
         names: names,
         phase: Phase.values.byName(m['state']),
+        served: m['was_served'] == true || m['state'] == 'serving',
+        skipped: {
+          for (final v in m['votes'])
+            if (v['decision'] == 'skipped') v['recipe_id'],
+        },
         version: m['version'],
         ownVersion: own['version'],
         orders: orders,
@@ -424,7 +538,12 @@ class MockTable extends TableStore {
         ],
       );
     }
-    schedule = Schedule(DateTime.utc(2026, 12, 17, 11, 30));
+    schedule = Schedule(DateTime.utc(2026, 12, 17, 11, 30), Timing.read(clock));
+    _scheduleVersion = clock['version'];
+    favorites[user] = {for (final r in saved) r['id']};
+    archived
+      ..clear()
+      ..addAll([for (final i in history) need(i)]);
     for (final u in Member.values) {
       final info = members.firstWhere((m) => m['id'] == u.name);
       names[u] = info['nickname'];
@@ -485,12 +604,13 @@ class MockTable extends TableStore {
     TableState seen,
     TableAction action, {
     Basket votes = const {},
+    Set<String>? menuIds,
     Need? item,
     String idea = '',
   }) async {
     Json dish(Recipe r) => {'recipe_id': r.id, 'revision_id': r.revision};
     if (action == TableAction.confirmMenu) {
-      seen.checkRevisions(recipes);
+      seen.checkRevisions(recipes, menuIds);
     }
     final root = 'meals/${meal.name}';
     final need = item;
@@ -571,7 +691,10 @@ class MockTable extends TableStore {
           body: {
             'expected_version': seen.version,
             if (action == TableAction.confirmMenu) ...{
-              'dishes': seen.dishes.values.map(dish).toList(),
+              'dishes': seen.dishes.values
+                  .where((r) => menuIds == null || menuIds.contains(r.id))
+                  .map(dish)
+                  .toList(),
               'include_idea': seen.idea.isNotEmpty,
             },
             if (action == TableAction.serve && seen.impact)

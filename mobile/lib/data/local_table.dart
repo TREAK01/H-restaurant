@@ -9,6 +9,8 @@ class _MealData {
   final actual = <Member, Attendance>{};
   bool get closed => phase == Phase.expired || phase == Phase.ended;
 
+  DateTime? started;
+  final skipped = <String>{};
   Phase phase = Phase.open;
   int version = 1;
   final orders = <Member, Basket>{};
@@ -49,15 +51,17 @@ class LocalTable extends TableStore {
     _tick();
   }
   void _tick() {
-    final next = Schedule(clock());
+    final next = Schedule(clock(), schedule.timing);
+    for (final n
+        in _requests.values
+            .where((i) => !i.ready && i.due!.compareTo(next.today) < 0)
+            .toList()) {
+      archived.add(_requests.remove(n.id)!);
+    }
     if (next.today != schedule.today) duties.clear();
     schedule = next;
     for (final row in _rows.values) {
-      if (!row.closed &&
-          !row.meal.special &&
-          (row.meal.slot.custom
-              ? !next.now.isBefore(row.meal.cutoff!)
-              : schedule.offset(row.meal) < -1)) {
+      if (_expires(row, next)) {
         row.phase = row.phase == Phase.serving ? Phase.ended : Phase.expired;
         row.version++;
       }
@@ -180,25 +184,38 @@ class LocalTable extends TableStore {
   }
 
   @override
-  Future<void> request(Member user, Request order) async {
+  Future<void> request(
+    Member user,
+    Request order, {
+    Need? previous,
+    bool duplicate = false,
+  }) async {
     _tick();
     if (order.due.compareTo(schedule.today) < 0 ||
         order.amount <= 0 ||
         order.title.trim().isEmpty) {
       throw const TableError('请检查物品、数量和截止日期');
     }
-    if (_requests.values.any(
-      (n) =>
-          n.ingredient == order.title &&
-          ['needed', 'missing'].contains(n.status),
-    )) {
+    if (previous != null &&
+        (previous.owner != user.name ||
+            previous.ready ||
+            _requests[previous.id]?.version != previous.version)) {
+      throw const TableError('仅申请人可修改有效待买订单');
+    }
+    if (!duplicate &&
+        _requests.values.any(
+          (n) =>
+              n.id != previous?.id &&
+              n.ingredient == order.title &&
+              ['needed', 'missing'].contains(n.status),
+        )) {
       throw const TableError('同名物品已在待买清单中');
     }
-    final id = 'custom-${++serial}';
+    final id = previous?.id ?? 'custom-${++serial}';
     _requests[id] = Need(
       id: id,
-      version: 1,
-      demand: id,
+      version: (previous?.version ?? 0) + 1,
+      demand: "$id-${++serial}",
       amount: order.amount,
       ingredient: order.title,
       unit: order.unit,
@@ -207,7 +224,11 @@ class LocalTable extends TableStore {
       due: order.due,
       owner: user.name,
     );
-    _notify('新增采购订单', body: order.title, buyers: true);
+    _notify(
+      previous == null ? '新增采购订单' : '采购订单更新',
+      body: order.title,
+      buyers: true,
+    );
   }
 
   TableState _view(Member user, _MealData row) {
@@ -216,6 +237,9 @@ class LocalTable extends TableStore {
     final open = row.phase == Phase.open;
     return TableState(
       phase: row.phase,
+      started: row.started,
+      served: row.started != null,
+      skipped: Set.unmodifiable(row.skipped),
       names: Map.of(names),
       planned: Map.unmodifiable(row.planned),
       actual: Map.unmodifiable(row.actual),
@@ -245,11 +269,14 @@ class LocalTable extends TableStore {
           row.phase == Phase.confirmed &&
           (row.meal.date != schedule.today ||
               row.meal.regular &&
+                  schedule.timing.link &&
                   _rows.values.any(
                     (r) => r.meal.regular && r.phase == Phase.serving,
                   ) ||
               row.orders.values.any(
-                (o) => o.keys.any((k) => !row.menu.containsKey(k)),
+                (o) => o.keys.any(
+                  (k) => !row.menu.containsKey(k) && !row.skipped.contains(k),
+                ),
               )),
     );
   }
@@ -266,6 +293,7 @@ class LocalTable extends TableStore {
     final view = _view(Member.chef, row);
     final groups = <(String, String, bool), ({int amount, bool unknown})>{};
     for (final dish in view.dishes.values) {
+      if (row.skipped.contains(dish.id)) continue;
       final halves = dish.individual
           ? view.total(dish.id)
           : 2 * row.planned.values.where((a) => a == Attendance.home).length;
@@ -343,6 +371,7 @@ class LocalTable extends TableStore {
     TableState seen,
     TableAction action, {
     Basket votes = const {},
+    Set<String>? menuIds,
     Need? item,
     String idea = '',
   }) async {
@@ -441,6 +470,7 @@ class LocalTable extends TableStore {
             buyers: extra,
           );
         }
+        row.skipped.removeAll(added);
         row.orders[user] = Map.of(votes);
         row.revisions[user] = current.ownVersion + 1;
       case TableAction.recommend:
@@ -457,17 +487,26 @@ class LocalTable extends TableStore {
           row.author ??= user;
         }
       case TableAction.confirmMenu:
-        current.checkRevisions(recipes);
-        if (current.dishes.isEmpty && row.idea.isEmpty) throw stale;
-        row.menu = current.dishes;
+        final chosen = menuIds ?? current.dishes.keys.toSet();
+        current.checkRevisions(recipes, chosen);
+        if (!current.dishes.keys.toSet().containsAll(chosen) ||
+            chosen.isEmpty && row.idea.isEmpty) {
+          throw stale;
+        }
+        row.skipped
+          ..clear()
+          ..addAll(current.dishes.keys.where((k) => !chosen.contains(k)));
+        row.menu = {for (final id in chosen) id: current.dishes[id]!};
         row.phase = Phase.confirmed;
       case TableAction.cancelMenu:
         row.phase = Phase.open;
         row.menu = {};
+        row.skipped.clear();
 
       case TableAction.serve:
-        if (meal.regular) {
-          _previous = null;
+        row.started = schedule.now;
+        if (meal.regular) _previous = null;
+        if (meal.regular && schedule.timing.link) {
           for (final e in _rows.entries) {
             if (e.key.regular && e.value.phase == Phase.serving) {
               _previous = e.key;
@@ -480,8 +519,11 @@ class LocalTable extends TableStore {
       case TableAction.cancelService:
         row.phase = Phase.confirmed;
         row.actual.clear();
+        row.started = null;
         if (meal.regular) {
-          if (_previous != null && schedule.offset(_previous!) >= -1) {
+          if (_previous != null &&
+              schedule.offset(_previous!) >= -1 &&
+              !_timedOut(_rows[_previous]!, schedule)) {
             _rows[_previous]!.phase = Phase.serving;
             _rows[_previous]!.version++;
           }
@@ -502,6 +544,136 @@ class LocalTable extends TableStore {
     if (titles.containsKey(action)) _notify(titles[action]!, meal: meal);
     row.version++;
     _update(row);
+  }
+
+  bool _timedOut(_MealData row, Schedule at) =>
+      row.meal.regular &&
+      row.started != null &&
+      at.timing.auto &&
+      !at.now.isBefore(
+        row.started!.add(
+          Duration(minutes: at.timing.minutes[row.meal.slot.index]),
+        ),
+      );
+  bool _expires(_MealData row, Schedule at) =>
+      !row.closed &&
+      !row.meal.special &&
+      (row.meal.slot.custom
+          ? !at.now.isBefore(row.meal.cutoff!)
+          : at.offset(row.meal) < -1 || _timedOut(row, at));
+  Impact _impact(Timing t) {
+    t.validate();
+    final next = Schedule(clock(), t);
+    final affected = _rows.values.where((r) => _expires(r, next));
+    return (
+      token:
+          '${schedule.timing.fields}/${schedule.timing.minutes}/${t.fields}/${t.minutes}/${next.current}/${affected.map((r) => "${r.meal.name}:${r.version}").join(",")}',
+      changes: {
+        for (final r in affected)
+          r.meal.name: r.phase == Phase.serving ? '结束' : '过期',
+      },
+    );
+  }
+
+  @override
+  Future<Impact> preview(Member user, Timing timing) async => _impact(timing);
+  @override
+  Future<void> applyTime(Member user, Timing timing, String token) async {
+    if (_impact(timing).token != token) throw const TableError('影响已变化，请重新预览');
+    schedule = Schedule(schedule.now, timing);
+    _tick();
+  }
+
+  @override
+  Future<void> archiveOrder(
+    Member user,
+    Need item, {
+    bool restore = false,
+  }) async {
+    _tick();
+    if (item.owner != user.name) throw const TableError('仅申请人可操作');
+    if (restore) {
+      if (!archived.any((n) => n.id == item.id && n.version == item.version) ||
+          item.due!.compareTo(schedule.today) < 0 ||
+          _requests.values.any(
+            (n) => !n.ready && n.ingredient == item.ingredient,
+          )) {
+        throw const TableError('订单已到期、已变更或存在同名待买项');
+      }
+      archived.removeWhere((n) => n.id == item.id);
+      _requests[item.id] = item.transition(item.version + 1);
+    } else {
+      if (_requests[item.id]?.version != item.version) {
+        throw const TableError('订单已变化');
+      }
+      archived.insert(
+        0,
+        _requests.remove(item.id)!.transition(item.version + 1),
+      );
+    }
+  }
+
+  @override
+  Future<void> merge(Member user, Map<Meal, Need> items) async {
+    _tick();
+    final versions = <String, int>{};
+    if (items.length < 2) throw const TableError('至少选择两餐');
+    final first = items.values.first;
+    for (final e in items.entries) {
+      final r = _rows[e.key], n = r?.needs[e.value.id];
+      if (r == null ||
+          r.phase != Phase.confirmed ||
+          n == null ||
+          !n.mergeable ||
+          n.demand != e.value.demand ||
+          n.version != e.value.version ||
+          n.ingredient != first.ingredient ||
+          n.unit != first.unit) {
+        throw const TableError('来源餐次或需求已变化，请刷新后重试');
+      }
+    }
+    final batch = 'batch-${++serial}';
+    for (final e in items.entries) {
+      final n = e.value, op = '$batch-${n.id}';
+      _prior[op] = n;
+      _rows[e.key]!.needs[n.id] = n.transition(
+        n.version + 1,
+        op: op,
+        by: user,
+        nickname: name(user),
+      );
+      versions[n.id] = n.version + 1;
+    }
+    batches.insert(0, (
+      id: batch,
+      title: first.ingredient,
+      buyer: user,
+      versions: versions,
+    ));
+  }
+
+  @override
+  Future<int> reverse(Member user, Batch batch) async {
+    _tick();
+    if (user != batch.buyer || !batches.contains(batch)) {
+      throw const TableError('批次不可撤销');
+    }
+    var count = 0;
+    for (final r in _rows.values.where((r) => r.phase == Phase.confirmed)) {
+      for (final n in r.needs.values.toList()) {
+        if (batch.versions[n.id] != n.version ||
+            n.operation != '${batch.id}-${n.id}') {
+          continue;
+        }
+        r.needs[n.id] = n.transition(
+          n.version + 1,
+          before: _prior[n.operation]!,
+        );
+        count++;
+      }
+    }
+    batches.remove(batch);
+    return count;
   }
 
   @override

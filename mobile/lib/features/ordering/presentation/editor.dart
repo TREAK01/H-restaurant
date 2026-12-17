@@ -1,3 +1,6 @@
+import '../../../app/pictures.dart';
+
+import 'package:flutter/services.dart' show Uint8List;
 import 'package:material_ui/material_ui.dart';
 
 import '../contract/selection.dart';
@@ -36,10 +39,25 @@ class _EditorState extends State<Editor> {
       notes = source?.notes ?? '';
   late bool individual = source?.individual ?? false;
   late final parts = (source?.parts ?? <Part>[]).map(_Line.new).toList();
+  Uint8List? replacement;
+  late String? image = source?.image;
   bool saving = false;
   Future<void> save() async {
     if (!form.currentState!.validate()) return;
     setState(() => saving = true);
+    if (replacement != null) {
+      try {
+        image = await widget.session.archive!.store(replacement!);
+      } on Exception {
+        if (mounted) {
+          setState(() => saving = false);
+          ScaffoldMessenger.of(context)
+              .showSnackBar(const SnackBar(content: Text('图片未保存，请检查存储空间')));
+        }
+        return;
+      }
+      if (!mounted) return;
+    }
     final ok = await widget.session.publish(
       Recipe(
         source?.id ?? '',
@@ -48,6 +66,7 @@ class _EditorState extends State<Editor> {
         category,
         parts.map((p) => p.part).toList(),
         individual: individual,
+        image: image,
         instructions: instructions.trim(),
         notes: notes.trim(),
         version: source?.version ?? 0,
@@ -90,6 +109,49 @@ class _EditorState extends State<Editor> {
           padding: const EdgeInsets.all(18),
           child: Column(
             children: [
+              Wrap(
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  if (replacement != null)
+                    Image.memory(
+                      replacement!,
+                      height: 70,
+                      width: 70,
+                      fit: BoxFit.cover,
+                    )
+                  else
+                    Pictures.show(
+                      context,
+                      image,
+                      const SizedBox.shrink(),
+                      size: 70,
+                    ),
+                  TextButton.icon(
+                    onPressed: saving
+                        ? null
+                        : () async {
+                            final b = await pickPicture(
+                              context,
+                              widget.session,
+                            );
+                            if (b != null && mounted) {
+                              setState(() => replacement = b);
+                            }
+                          },
+                    icon: const Icon(Icons.add_photo_alternate_outlined),
+                    label: const Text('菜谱图片'),
+                  ),
+                  if (image != null || replacement != null)
+                    IconButton(
+                      tooltip: '移除图片',
+                      onPressed: () => setState(() {
+                        image = null;
+                        replacement = null;
+                      }),
+                      icon: const Icon(Icons.close),
+                    ),
+                ],
+              ),
               field('菜名', title, (v) => title = v, required: true),
               DropdownButtonFormField<String>(
                 initialValue: category,

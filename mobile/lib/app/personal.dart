@@ -1,5 +1,8 @@
+import 'planning.dart';
+
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/services.dart';
+
+import 'pictures.dart';
 
 import '../features/ordering/contract/selection.dart';
 import '../features/ordering/application/session.dart';
@@ -78,46 +81,8 @@ List<Widget> taskPanel(BuildContext context, PreviewSession s) {
 }
 
 Future<void> _pick(BuildContext context, PreviewSession s, [Meal? meal]) async {
-  if (!s.canSave) {
-    ScaffoldMessenger.of(context)
-        .showSnackBar(const SnackBar(content: Text('图片仅支持可保存的本地预览，不上传到联调服务。')));
-    return;
-  }
-  final method = await showModalBottomSheet<String>(
-    context: context,
-    builder: (ctx) => SafeArea(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const ListTile(
-            title: Text('仅保存在本机'),
-            subtitle: Text('采购实拍默认保留一年，照片不会自动标记已买。'),
-          ),
-          ListTile(
-            leading: const Icon(Icons.camera_alt_outlined),
-            title: const Text('拍照'),
-            onTap: () => Navigator.pop(ctx, 'camera'),
-          ),
-          ListTile(
-            leading: const Icon(Icons.photo_outlined),
-            title: const Text('从相册选择'),
-            onTap: () => Navigator.pop(ctx, 'gallery'),
-          ),
-        ],
-      ),
-    ),
-  );
-  if (method == null || !context.mounted) return;
-  try {
-    final bytes = await const MethodChannel('hejiali/local')
-        .invokeMethod<Uint8List>(method);
-    if (bytes != null && context.mounted) await s.attach(bytes, meal);
-  } on Exception {
-    if (context.mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('无法读取图片，请检查相机或相册权限')));
-    }
-  }
+  final bytes = await pickPicture(context, s);
+  if (bytes != null && context.mounted) await s.attach(bytes, meal);
 }
 
 Widget profileAvatar(PreviewSession s, Member u) {
@@ -261,6 +226,13 @@ Widget settingsPanel(BuildContext context, PreviewSession s) => Card(
     title: const Text('设置'),
     leading: const Icon(Icons.settings_outlined),
     children: [
+      ListTile(
+        title: const Text('家庭用餐时间'),
+        subtitle: Text(
+          '晚餐 ${minutesLabel(s.schedule.timing.lunch)} · 明早 ${minutesLabel(s.schedule.timing.dinner)}',
+        ),
+        onTap: () => timingDialog(context, s),
+      ),
       for (final kind in Dictionary.values)
         ExpansionTile(
           key: PageStorageKey(kind),

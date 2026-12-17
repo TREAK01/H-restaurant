@@ -122,6 +122,122 @@ class PreviewSession extends ChangeNotifier {
     }
   }
 
+  final _checks = <(Meal, Member, int), Set<String>>{};
+  Set<String> menuFor(Meal m) {
+    final r = rows[m]!;
+    return _checks[(m, user, r.version)] ??
+        (r.phase == Phase.confirmed ? r.menu.keys : r.dishes.keys).toSet();
+  }
+
+  void selectDish(Meal m, String id, bool on) {
+    final ids = {...menuFor(m)};
+    if (on) {
+      ids.add(id);
+    } else {
+      ids.remove(id);
+    }
+    _checks[(m, user, rows[m]!.version)] = ids;
+    _changed();
+  }
+
+  bool menuChanged(Meal m) =>
+      !setEquals(menuFor(m), rows[m]!.menu.keys.toSet());
+  List<Recipe> catalog(String category, String query) {
+    final row = rows[meal]!;
+    final stats = <String, int>{};
+    final recent = <String, String>{};
+    for (final e in rows.entries) {
+      final v = e.value;
+      for (final id in v.dishes.keys) {
+        stats[id] = (stats[id] ?? 0) + v.votesFor(id).length;
+      }
+      if (v.served) {
+        for (final id in v.menu.keys) {
+          final date = v.started?.toIso8601String() ?? e.key.date;
+          if ((recent[id] ?? '').compareTo(date) < 0) recent[id] = date;
+        }
+      }
+    }
+    final list = {for (final r in recipes) r.id: r, ...row.menu}.values
+        .where(
+          (r) =>
+              r.matches(query) &&
+              switch (category) {
+                '全部' || '热门' => true,
+                '收藏' => house.favorites[user]!.contains(r.id),
+                '最近吃过' => recent.containsKey(r.id),
+                _ => r.category == category,
+              },
+        )
+        .toList();
+    if (category == '热门') {
+      list.sort((a, b) => (stats[b.id] ?? 0).compareTo(stats[a.id] ?? 0));
+      return list;
+    }
+    if (category == '最近吃过') {
+      list.sort((a, b) => recent[b.id]!.compareTo(recent[a.id]!));
+      return list;
+    }
+    return [
+      for (final hot in [true, false])
+        ...list.where((r) => row.recommended.contains(r.id) == hot),
+    ];
+  }
+
+  Future<bool> reuse(Meal source, Meal target, {bool recommend = false}) =>
+      _run(() async {
+        final previous = rows[source]!, dest = rows[target]!;
+        final latest = {for (final r in recipes) r.id: r, ...dest.menu};
+        final chosen = <String, Serving>{};
+        for (final id in previous.menu.keys) {
+          final r = latest[id];
+          if (r != null) {
+            chosen[id] = Serving(
+              r,
+              r.individual ? previous.mine(user)[id]?.halves ?? 2 : 2,
+            );
+          }
+        }
+        if (chosen.isEmpty ||
+            !dest.enabled.contains(recommend ? 'recommend' : 'submitVotes')) {
+          throw const TableError('没有可复用的菜，或目标餐次不可用');
+        }
+        if (recommend) {
+          await _store.write(
+            user,
+            target,
+            dest,
+            TableAction.recommend,
+            votes: chosen,
+          );
+          _rows = await _store.load(user);
+        } else {
+          final draft = _drafts[(user, target)];
+          if (draft != null && draft.version != dest.ownVersion) {
+            throw const TableError('请先核对目标餐次的草稿');
+          }
+          final combined = {...chosen, ...?draft?.votes};
+          if (draft == null) {
+            combined.addAll(dest.mine(user));
+          }
+          if (!mapEquals(combined, dest.mine(user))) {
+            _drafts[(user, target)] = (
+              version: dest.ownVersion,
+              votes: combined,
+            );
+          }
+        }
+        _page = Destination.order;
+        _meals[_page] = target;
+      });
+  Future<bool> reschedule(Timing t, String token) => change((h) async {
+    final original = schedule;
+    await h.applyTime(user, t, token);
+    _meals.removeWhere(
+      (tab, m) =>
+          original.visible(m) && (tab != Destination.order || !hasDraft(m)),
+    );
+  });
   Future<bool> change(Future<void> Function(Household h) fn) => _run(() async {
     await fn(house);
     _rows = await _store.load(user);
@@ -277,7 +393,19 @@ class PreviewSession extends ChangeNotifier {
     if (connected ||
         busy ||
         rows.isEmpty ||
-        Schedule(clock()).current == schedule.current &&
+        Schedule(clock(), schedule.timing).current == schedule.current &&
+            !active.any(
+              (m) =>
+                  m.regular &&
+                  schedule.timing.auto &&
+                  rows[m]!.phase == Phase.serving &&
+                  rows[m]!.started != null &&
+                  !clock().isBefore(
+                    rows[m]!.started!.add(
+                      Duration(minutes: schedule.timing.minutes[m.slot.index]),
+                    ),
+                  ),
+            ) &&
             !house.photos.any((p) => !clock().isBefore(p.expires)) &&
             !active.any(
               (m) => m.cutoff != null && !clock().isBefore(m.cutoff!),
@@ -315,6 +443,11 @@ class PreviewSession extends ChangeNotifier {
       house.photos.removeWhere((p) => !clock().isBefore(p.expires));
       archive!.clean({
         ...house.avatars.values,
+        ...recipes.map((r) => r.image).whereType<String>(),
+        for (final row in rows.values)
+          ...row.dishes.values.map((r) => r.image).whereType<String>(),
+        for (final draft in _drafts.values)
+          ...draft.votes.values.map((v) => v.recipe.image).whereType<String>(),
         ...house.photos.map((p) => p.path),
       });
     }
@@ -345,6 +478,7 @@ class PreviewSession extends ChangeNotifier {
       _drafts.clear();
       if (!connected) _drafts.addAll(_localDrafts!);
       _meals.clear();
+      _checks.clear();
       focus = null;
       _defaults();
     } catch (_) {
@@ -368,6 +502,7 @@ class PreviewSession extends ChangeNotifier {
       _rows[target]!,
       action,
       votes: selected,
+      menuIds: action == TableAction.confirmMenu ? menuFor(target) : null,
       item: item,
       idea: idea,
     );

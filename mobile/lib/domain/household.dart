@@ -83,8 +83,52 @@ class Meal {
   int get hashCode => name.hashCode;
 }
 
+class Timing {
+  const Timing({
+    this.lunch = 720,
+    this.dinner = 1080,
+    this.auto = true,
+    this.link = true,
+    this.minutes = const [60, 90, 120],
+  });
+  final int lunch, dinner;
+  final bool auto, link;
+  final List<int> minutes;
+  Map<String, dynamic> get fields => {
+    'lunch_to_dinner_min': lunch,
+    'dinner_to_breakfast_min': dinner,
+    'auto_end': auto,
+    'end_on_next': link,
+  };
+  factory Timing.read(dynamic data) => Timing(
+    lunch: data['lunch_to_dinner_min'],
+    dinner: data['dinner_to_breakfast_min'],
+    auto: data['auto_end'],
+    link: data['end_on_next'],
+    minutes: List<int>.from(data['minutes'] ?? [60, 90, 120]),
+  );
+  void validate() {
+    if (lunch < 0 ||
+        lunch >= dinner ||
+        dinner >= 1440 ||
+        minutes.length != 3 ||
+        minutes.any((m) => m < 1)) {
+      throw const TableError('请检查切换时间和用餐时长');
+    }
+  }
+}
+
+typedef Impact = ({String token, Map<String, String> changes});
+typedef Batch = ({
+  String id,
+  String title,
+  Member buyer,
+  Map<String, int> versions,
+});
+
 class Schedule {
-  Schedule(this.now);
+  Schedule(this.now, [this.timing = const Timing()]);
+  final Timing timing;
   final DateTime now;
   String get today => dateOf(now);
   int index(String date, Slot slot) =>
@@ -94,9 +138,9 @@ class Schedule {
       slot.index;
   int get current =>
       index(today, Slot.breakfast) +
-      (now.hour < 12
+      (now.hour * 60 + now.minute < timing.lunch
           ? 1
-          : now.hour < 18
+          : now.hour * 60 + now.minute < timing.dinner
           ? 2
           : 3);
   int offset(Meal m) => index(m.date, m.slot) - current;
@@ -134,6 +178,23 @@ typedef Request = ({
 
 abstract class Household {
   late Schedule schedule;
+  final favorites = {for (final u in Member.values) u: <String>{}};
+  final archived = <Need>[];
+  final batches = <Batch>[];
+  Future<void> favorite(Member u, String id, bool on) async {
+    if (on) {
+      favorites[u]!.add(id);
+    } else {
+      favorites[u]!.remove(id);
+    }
+  }
+
+  Future<Impact> preview(Member user, Timing timing);
+  Future<void> applyTime(Member user, Timing timing, String token);
+  Future<void> merge(Member user, Map<Meal, Need> items);
+  Future<int> reverse(Member user, Batch batch);
+  Future<void> archiveOrder(Member user, Need item, {bool restore = false});
+
   final names = {for (final u in Member.values) u: u.label};
   final diets = {for (final u in Member.values) u: <String>[]};
   final avatars = <Member, String>{};
@@ -211,6 +272,11 @@ abstract class Household {
   Future<void> register(Member user, Meal m, TableState seen, Attendance value);
   Future<void> setDuty(Member user, String role, bool busy);
   Future<void> setRoles(Member user, Set<String> roles);
-  Future<void> request(Member user, Request order);
+  Future<void> request(
+    Member user,
+    Request order, {
+    Need? previous,
+    bool duplicate = false,
+  });
   Future<void> markRead(Member user, Notice notice);
 }

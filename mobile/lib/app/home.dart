@@ -147,7 +147,9 @@ class _HomeState extends State<Home> {
         action == TableAction.confirmMenu) {
       final dishes = action == TableAction.submitVotes
           ? session.selected.values.map((v) => v.recipe)
-          : row.dishes.values;
+          : row.dishes.values.where(
+              (r) => session.menuFor(meal).contains(r.id),
+            );
       final conflicts = [
         for (final r in dishes)
           if (session.house.warning(r).isNotEmpty)

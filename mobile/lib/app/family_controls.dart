@@ -1,3 +1,4 @@
+import 'planning.dart';
 import 'personal.dart';
 
 import 'package:material_ui/material_ui.dart';
@@ -339,6 +340,7 @@ Widget historyPanel(BuildContext context, PreviewSession s) {
                     Text(
                       '${s.house.name(u)} · 计划${e.value.planned[u]?.label ?? "在家吃"} · 实际${e.value.actual[u]?.label ?? "未登记"}',
                     ),
+                  if (e.value.menu.isNotEmpty) reusePanel(context, s, e.key),
                   photoStrip(context, s, e.key, history: true),
                   for (final n in e.value.needs)
                     Text('${n.ingredient} ${n.quantity} · ${n.name ?? "未购买"}'),
@@ -378,23 +380,50 @@ Future<Notice?> messages(BuildContext context, PreviewSession s) =>
       ),
     );
 
-Future<Request?> newRequest(BuildContext context, PreviewSession s) {
+Future<void> manageOrder(
+  BuildContext context,
+  PreviewSession s, [
+  Need? old,
+]) async {
+  final order = await newRequest(context, s, old);
+  if (order == null || !context.mounted) return;
+  final duplicate = s.house.custom.any(
+    (n) => n.id != old?.id && !n.ready && n.ingredient == order.title,
+  );
+  if (duplicate &&
+      !await ask(context, '仍要添加同名物品？', '待买清单已有${order.title}，请核对以免买重。')) {
+    return;
+  }
+  if (context.mounted) {
+    await s.change(
+      (h) => h.request(s.user, order, previous: old, duplicate: duplicate),
+    );
+  }
+}
+
+Future<Request?> newRequest(BuildContext context, PreviewSession s, Need? old) {
   final today = DateTime.parse(s.schedule.today);
-  var due = today;
-  String title = '', amount = '', unit = 'g', note = '', error = '';
+  var due = old == null ? today : DateTime.parse(old.due!);
+  String title = old?.ingredient ?? '',
+      amount = old == null ? '' : decimal(old.amount),
+      unit = old?.unit ?? 'g',
+      note = old?.note ?? '',
+      error = '';
   return showDialog<Request>(
     context: context,
     builder: (c) => StatefulBuilder(
       builder: (ctx, update) => AlertDialog(
         scrollable: true,
-        title: const Text('添加采购订单'),
+        title: Text(old == null ? '添加采购订单' : '修改采购订单'),
         content: Column(
           children: [
-            TextField(
+            TextFormField(
+              initialValue: title,
               onChanged: (v) => title = v.trim(),
               decoration: const InputDecoration(labelText: '物品名称'),
             ),
-            TextField(
+            TextFormField(
+              initialValue: amount,
               onChanged: (v) => amount = v.trim(),
               keyboardType: const TextInputType.numberWithOptions(
                 decimal: true,
@@ -418,7 +447,8 @@ Future<Request?> newRequest(BuildContext context, PreviewSession s) {
               },
               child: Text('截止 ${dateOf(due)}'),
             ),
-            TextField(
+            TextFormField(
+              initialValue: note,
               onChanged: (v) => note = v.trim(),
               decoration: const InputDecoration(labelText: '备注'),
             ),
@@ -446,7 +476,7 @@ Future<Request?> newRequest(BuildContext context, PreviewSession s) {
                 note: note,
               ));
             },
-            child: const Text('添加'),
+            child: Text(old == null ? '添加' : '保存'),
           ),
         ],
       ),

@@ -291,6 +291,34 @@ void main() {
     await tap('取消');
     expect(find.text('我点的菜 · 1'), findsOneWidget);
   });
+  testWidgets('收藏筛选、最终菜单和采购联动', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(const HejialiApp(clock: evening));
+    await tester.pumpAndSettle();
+    Future<void> tap(Finder f) async {
+      await tester.ensureVisible(f);
+      await tester.pumpAndSettle();
+      await tester.tap(f);
+      await tester.pumpAndSettle();
+    }
+
+    await tap(find.text('点餐').last);
+    await tap(find.byKey(const Key('fav-rice')));
+    await tap(find.text('收藏'));
+    expect(find.text('番茄炒蛋'), findsNothing);
+    await tap(find.byKey(const Key('add-rice')));
+    await tap(find.text('全部'));
+    await tap(find.byKey(const Key('add-tomato')));
+    await tap(find.text('提交点餐'));
+    await tap(find.text('厨房').last);
+    await tap(find.byKey(const ValueKey('menu-tomato')));
+    await tap(find.text('确认菜单'));
+    await tap(find.text('采购').last);
+    expect(find.text('大米  75 g'), findsOneWidget);
+    expect(find.textContaining('番茄  '), findsNothing);
+  });
   for (final width in [360, 390, 393, 402, 430]) {
     testWidgets('五页布局 ${width}px', (tester) async {
       tester.view.physicalSize = Size(width.toDouble(), 780);

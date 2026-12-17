@@ -1,3 +1,5 @@
+import 'app/pictures.dart';
+
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -30,6 +32,7 @@ class HejialiApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) => MaterialApp(
     title: '合家里',
+    builder: (_, child) => Pictures(archive: archive, child: child!),
     debugShowCheckedModeBanner: false,
     theme: familyTheme(),
     home: Home(clock: clock, archive: archive),

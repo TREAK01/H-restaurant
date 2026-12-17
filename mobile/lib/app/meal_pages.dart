@@ -1,3 +1,4 @@
+import 'planning.dart';
 import 'personal.dart';
 import 'family_controls.dart';
 
@@ -70,7 +71,13 @@ class MealPages extends StatelessWidget {
           : m.special
           ? 4
           : 3;
-      entries.sort((a, b) => priority(a.key).compareTo(priority(b.key)));
+      entries.sort((a, b) {
+        final order = priority(a.key).compareTo(priority(b.key));
+        if (order != 0) return order;
+        return (b.value.started?.millisecondsSinceEpoch ?? 0).compareTo(
+          a.value.started?.millisecondsSinceEpoch ?? 0,
+        );
+      });
       children.add(title('家庭餐桌'));
       if (entries.isEmpty) children.add(const Text('还没有人点菜'));
       for (final entry in entries) {
@@ -251,9 +258,12 @@ class MealPages extends StatelessWidget {
               footer: link('查看采购', Destination.purchase, meal),
             ),
           );
+          if (row.enabled.contains('confirmMenu') && row.dishes.isNotEmpty) {
+            children.add(finalDishes(session, meal));
+          }
           if (row.enabled.contains('confirmMenu') &&
               row.phase == Phase.open &&
-              (row.dishes.isNotEmpty || row.idea.isNotEmpty)) {
+              (session.menuFor(meal).isNotEmpty || row.idea.isNotEmpty)) {
             footer = act('确认菜单', meal, TableAction.confirmMenu);
           }
           if (row.enabled.contains('serve')) {
@@ -264,8 +274,11 @@ class MealPages extends StatelessWidget {
                   onPressed: () => perform(meal, TableAction.cancelMenu),
                   child: const Text('取消确认'),
                 ),
-                if (row.hasPending) act('更新菜单', meal, TableAction.confirmMenu),
-                act('开饭', meal, TableAction.serve),
+                if ((row.hasPending || session.menuChanged(meal)) &&
+                    (session.menuFor(meal).isNotEmpty || row.idea.isNotEmpty))
+                  act('更新菜单', meal, TableAction.confirmMenu),
+                if (!session.menuChanged(meal))
+                  act('开饭', meal, TableAction.serve),
               ],
             );
           }
@@ -278,6 +291,7 @@ class MealPages extends StatelessWidget {
           WorkPanel(session, 'buyer'),
           title('采购清单'),
           photoStrip(context, session, meal),
+          combinedPurchases(context, session),
           Text('${session.label(meal)} · ${row.phase.label}'),
         ]);
         if (row.needs.isEmpty && session.house.custom.isEmpty) {
@@ -295,10 +309,7 @@ class MealPages extends StatelessWidget {
           icon: const Icon(Icons.add),
           label: const Text('添加订单'),
           onPressed: () async {
-            final order = await newRequest(context, session);
-            if (order != null && context.mounted) {
-              await session.change((h) => h.request(session.user, order));
-            }
+            await manageOrder(context, session);
           },
         );
         for (final need in [
@@ -345,6 +356,32 @@ class MealPages extends StatelessWidget {
                       ),
                     ),
                     if (need.note.isNotEmpty) Text(need.note),
+                    if (own && need.owner == session.user.name)
+                      Wrap(
+                        children: [
+                          if (!need.ready)
+                            TextButton(
+                              onPressed: () =>
+                                  manageOrder(context, session, need),
+                              child: const Text('修改订单'),
+                            ),
+                          TextButton(
+                            onPressed: () async {
+                              if (await ask(
+                                    context,
+                                    need.ready ? '归档采购订单？' : '取消采购订单？',
+                                    '${need.ingredient} · ${need.quantity}',
+                                  ) &&
+                                  context.mounted) {
+                                await session.change(
+                                  (h) => h.archiveOrder(session.user, need),
+                                );
+                              }
+                            },
+                            child: Text(need.ready ? '归档订单' : '取消订单'),
+                          ),
+                        ],
+                      ),
                     if (bought) Text('${need.name} 已买'),
                     if (available || missing)
                       Text('${actor ?? ""} · ${missing ? "缺货" : "家里有"}'),
@@ -388,6 +425,9 @@ class MealPages extends StatelessWidget {
               ),
             ),
           );
+        }
+        if (session.house.archived.isNotEmpty) {
+          children.add(orderHistory(context, session));
         }
       }
     }

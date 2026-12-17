@@ -303,7 +303,92 @@ Future<void> features(TableStore store) async {
   stdout.writeln('${store.runtimeType} 任务、资料、设置、自定义餐通过');
 }
 
+Future<void> planning(TableStore store) async {
+  const u = Member.chef;
+  await store.load(u);
+  await store.favorite(u, 'rice', true);
+  await store.load(u);
+  verify(store.favorites[u]!.contains('rice'), '收藏');
+  final rice = store.recipes.firstWhere((r) => r.id == 'rice');
+  final other = store.recipes.firstWhere((r) => r.id != 'rice');
+  final sources = <Meal, Need>{};
+  for (final date in ['2026-12-21', '2026-12-22']) {
+    final meal = await store.reserve(u, date, Slot.lunch, '');
+    Future<TableState> read() async => (await store.load(u))[meal]!;
+    await store.write(
+      u,
+      meal,
+      await read(),
+      TableAction.submitVotes,
+      votes: {'rice': Serving(rice, 2), other.id: Serving(other, 2)},
+    );
+    await store.write(
+      u,
+      meal,
+      await read(),
+      TableAction.confirmMenu,
+      menuIds: {'rice'},
+    );
+    final row = await read();
+    verify(
+      row.menu.length == 1 &&
+          row.needs.length == 1 &&
+          row.skipped.contains(other.id) &&
+          row.votesFor(other.id).length == 1,
+      '筛选',
+    );
+    sources[meal] = row.needs.single;
+  }
+  await store.merge(u, sources);
+  final batch = store.batches.first;
+  final first = sources.keys.first;
+  final row = (await store.load(u))[first]!;
+  verify(row.needs.single.buyer == u.name, '跨餐采购');
+  await store.write(u, first, row, TableAction.undo, item: row.needs.single);
+  verify(await store.reverse(u, batch) == 1, '仅撤销未变化项');
+  const order = (
+    title: '盐',
+    amount: 100000,
+    unit: 'g',
+    due: '2026-12-20',
+    note: '测试',
+  );
+  await store.request(u, order);
+  await store.load(u);
+  await store.request(u, (
+    title: '食盐',
+    amount: 200000,
+    unit: 'g',
+    due: order.due,
+    note: '',
+  ), previous: store.custom.firstWhere((n) => n.ingredient == '盐'));
+  await store.load(u);
+  await store.archiveOrder(
+    u,
+    store.custom.firstWhere((n) => n.ingredient == '食盐'),
+  );
+  await store.load(u);
+  await store.archiveOrder(
+    u,
+    store.archived.firstWhere((n) => n.ingredient == '食盐'),
+    restore: true,
+  );
+  await store.load(u);
+  verify(
+    store.custom.any((n) => n.ingredient == '食盐' && n.amount == 200000),
+    '订单恢复',
+  );
+  const timing = Timing(lunch: 650);
+  final impact = await store.preview(u, timing);
+  await store.applyTime(u, timing, impact.token);
+  await store.load(u);
+  verify(store.schedule.timing.lunch == 650, '时间设置');
+  stdout.writeln('${store.runtimeType} 收藏、菜单、合并与撤销、订单、时段通过');
+}
+
 Future<void> main() async {
+  await planning(LocalTable(clock: () => DateTime.utc(2026, 12, 17, 11, 30)));
+
   await features(LocalTable(clock: () => DateTime.utc(2026, 12, 17, 10)));
 
   await rotation();
@@ -335,6 +420,7 @@ Future<void> main() async {
       await ideaOnly(client, slot: Slot.dinner);
       await family(client);
       await features(client);
+      await planning(client);
     } finally {
       client.close();
     }

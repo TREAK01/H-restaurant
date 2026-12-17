@@ -3,6 +3,7 @@ part of 'local_table.dart';
 Map<String, dynamic> _recipe(Recipe r) => {
   'id': r.id,
   'rev': r.revision,
+  'image': r.image,
   'title': r.title,
   'cat': r.category,
   'individual': r.individual,
@@ -29,6 +30,7 @@ Recipe _readRecipe(dynamic r) => Recipe(
       Part(p['name'], p['amount'], unit: p['unit'], seasoning: p['spice']),
   ],
   individual: r['individual'],
+  image: r['image'],
   instructions: r['steps'],
   notes: r['notes'],
   version: r['version'],
@@ -90,6 +92,17 @@ extension Snapshot on LocalTable {
     'serial': serial,
     'today': schedule.today,
     'previous': _previous?.name,
+    'timing': {...schedule.timing.fields, 'minutes': schedule.timing.minutes},
+    'archived': archived.map(_need).toList(),
+    'batches': [
+      for (final b in batches)
+        {
+          'id': b.id,
+          'title': b.title,
+          'buyer': b.buyer.name,
+          'versions': b.versions,
+        },
+    ],
     'categories': categories,
     'units': units,
     'slots': [
@@ -100,6 +113,7 @@ extension Snapshot on LocalTable {
       for (final u in Member.values)
         u.name: {
           'nickname': names[u],
+          'favorites': favorites[u]!.toList(),
           'keywords': diets[u],
           'avatar': avatars[u],
           'prefs': preferences[u],
@@ -157,6 +171,8 @@ extension Snapshot on LocalTable {
           'activity': r.meal.activity,
           'cutoff': r.meal.cutoff?.toIso8601String(),
           'phase': r.phase.name,
+          'started': r.started?.toIso8601String(),
+          'skipped': r.skipped.toList(),
           'version': r.version,
           'idea': r.idea,
           'author': r.author?.name,
@@ -182,6 +198,20 @@ extension Snapshot on LocalTable {
     if (data['schema'] != 1) throw const FormatException('存档版本不兼容');
     Member member(String id) => Member.values.byName(id);
     serial = data['serial'];
+    if (data['timing'] != null) {
+      schedule = Schedule(clock(), Timing.read(data['timing']));
+    }
+    for (final n in data['archived'] ?? []) {
+      archived.add(_readNeed(n));
+    }
+    for (final b in data['batches'] ?? []) {
+      batches.add((
+        id: b['id'],
+        title: b['title'],
+        buyer: member(b['buyer']),
+        versions: Map<String, int>.from(b['versions']),
+      ));
+    }
     categories
       ..clear()
       ..addAll(List<String>.from(data['categories']));
@@ -195,6 +225,7 @@ extension Snapshot on LocalTable {
     for (final u in Member.values) {
       final m = data['members'][u.name];
       names[u] = m['nickname'];
+      favorites[u] = Set<String>.from(m['favorites'] ?? []);
       diets[u] = List<String>.from(m['keywords']);
       preferences[u] = Map<String, String>.from(m['prefs']);
       roles[u] = Set<String>.from(m['roles']);
@@ -273,6 +304,12 @@ extension Snapshot on LocalTable {
         }
         if (p['v'] != null) row.revisions[u] = p['v'];
         if (p['votes'] != null) row.orders[u] = decodeBasket(p['votes']);
+      }
+      row.skipped.addAll(List<String>.from(r['skipped'] ?? []));
+      if (r['started'] != null) {
+        row.started = DateTime.parse(r['started']);
+      } else if (row.phase == Phase.serving) {
+        row.started = clock();
       }
       _rows[m] = row;
     }
