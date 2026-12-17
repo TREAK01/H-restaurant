@@ -1,0 +1,402 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../features/ordering/contract/selection.dart';
+import '../features/ordering/application/session.dart';
+import '../features/ordering/presentation/table_card.dart';
+
+Future<DateTime?> pickDay(BuildContext c, DateTime today, DateTime selected) =>
+    showDatePicker(
+      context: c,
+      initialDate: selected,
+      firstDate: today,
+      lastDate: DateTime(today.year + 10, 12, 31),
+      helpText: '选择日期',
+      cancelText: '取消',
+      confirmText: '确定',
+    );
+
+typedef Booking = ({String date, Slot slot, String activity, String? id});
+Future<Booking?> chooseMeal(BuildContext context, PreviewSession s) async {
+  final today = DateTime.parse(s.schedule.today);
+  var day = DateTime.parse(s.next?.date ?? s.schedule.today),
+      slot = s.next?.slot ?? Slot.lunch;
+  var special = false;
+  String name = '', error = '';
+  return showDialog<Booking>(
+    context: context,
+    builder: (c) => StatefulBuilder(
+      builder: (ctx, update) => AlertDialog(
+        scrollable: true,
+        title: const Text('选择餐次'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final m in s.active.where((m) => !s.schedule.visible(m)))
+              ListTile(
+                title: Text(s.label(m)),
+                onTap: () => Navigator.pop(c, (
+                  date: m.date,
+                  slot: m.slot,
+                  activity: m.activity,
+                  id: m.name,
+                )),
+              ),
+            OutlinedButton.icon(
+              icon: const Icon(Icons.calendar_month),
+              label: Text(dateOf(day)),
+              onPressed: () async {
+                final next = await pickDay(c, today, day);
+                if (next != null && ctx.mounted) update(() => day = next);
+              },
+            ),
+            Wrap(
+              children: [
+                for (final t in Slot.values)
+                  ChoiceChip(
+                    selected: slot == t,
+                    label: Text(t.label),
+                    showCheckmark: false,
+                    onSelected: (_) => update(() => slot = t),
+                  ),
+              ],
+            ),
+            Wrap(
+              children: [
+                for (final v in [false, true])
+                  ChoiceChip(
+                    selected: special == v,
+                    label: Text(v ? '特别活动' : '日常预约'),
+                    onSelected: (_) => update(() => special = v),
+                  ),
+              ],
+            ),
+            if (special)
+              TextField(
+                onChanged: (v) => name = v,
+                decoration: const InputDecoration(labelText: '活动名称'),
+                maxLength: 32,
+              ),
+            Text(special ? '独立保留，由家人手动结束。' : '按日常两餐轮换，已有餐次直接打开。'),
+            if (error.isNotEmpty)
+              Text(
+                error,
+                style: TextStyle(color: Theme.of(c).colorScheme.error),
+              ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () async {
+              if (special && name.trim().isEmpty) {
+                update(() => error = '请填写活动名称');
+                return;
+              }
+              final date = dateOf(day);
+              final existing = s.rows.keys
+                  .where((m) => !m.special && m.date == date && m.slot == slot)
+                  .firstOrNull;
+              if (!special &&
+                  existing == null &&
+                  s.schedule.offset(s.schedule.daily(date, slot)) < -1) {
+                update(() => error = '此餐已经轮出，请改选餐次');
+                return;
+              }
+              Navigator.pop(c, (
+                date: date,
+                slot: slot,
+                activity: special ? name.trim() : '',
+                id: special ? null : existing?.name,
+              ));
+            },
+            child: const Text('打开餐次'),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+class AttendancePanel extends StatelessWidget {
+  const AttendancePanel(this.s, this.m, {super.key, this.compact = false});
+  final PreviewSession s;
+  final Meal m;
+  final bool compact;
+  @override
+  Widget build(BuildContext context) {
+    final row = s.rows[m]!;
+    final serving = row.phase == Phase.serving;
+    final home = Member.values.where(
+      (u) => row.attendance(u) == Attendance.home,
+    );
+    Future<void> change(Attendance a) async {
+      if (a == row.attendance(s.user)) return;
+      if (!serving &&
+          a != Attendance.home &&
+          (row.mine(s.user).isNotEmpty || s.hasDraft(m))) {
+        final yes = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            scrollable: true,
+            title: Text('改为${a.label}？'),
+            content: Text(
+              '将移除你在${s.label(m)}已点的菜、份数、留言和本餐草稿，并更新备餐用量。家人的选择会保留。',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('取消'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('确认移除'),
+              ),
+            ],
+          ),
+        );
+        if (yes != true || !context.mounted) return;
+      }
+      await s.attend(m, row, a);
+    }
+
+    if (compact) {
+      return PopupMenuButton<Attendance>(
+        tooltip: '就餐登记',
+        initialValue: row.attendance(s.user),
+        onSelected: change,
+        itemBuilder: (_) => [
+          for (final a in Attendance.values)
+            PopupMenuItem(value: a, child: Text(a.label)),
+        ],
+        icon: const Icon(Icons.person_pin_circle_outlined),
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('${serving ? "实际出席" : "就餐登记"} · ${home.length} 人在家吃'),
+        if (home.isNotEmpty) Text(home.map((u) => u.label).join('、')),
+        Wrap(
+          children: [
+            for (final a in Attendance.values)
+              ChoiceChip(
+                showCheckmark: false,
+                label: Text(a.label),
+                selected: row.attendance(s.user) == a,
+                onSelected: (_) => change(a),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class WorkPanel extends StatelessWidget {
+  const WorkPanel(this.s, this.role, {super.key});
+  final PreviewSession s;
+  final String role;
+  @override
+  Widget build(BuildContext context) {
+    final h = s.house;
+    final team = Member.values.where((u) => h.assigned(u, role));
+    final chef = role == 'chef';
+    final busy = h.duties[(s.user, role)]?.busy ?? false;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (team.isEmpty) Text(chef ? '今天没人做饭' : '今天没有指定采购员，全家都可采购'),
+            for (final u in team)
+              Wrap(
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 8,
+                children: [
+                  CircleAvatar(radius: 15, child: Text(u.label[1])),
+                  Text(
+                    '${u.label} · 今日${chef ? "掌勺" : "采购"} · ${h.duties[(u, role)]?.busy == true ? "忙碌" : "空闲"}',
+                  ),
+                ],
+              ),
+            if (team.contains(s.user))
+              Wrap(
+                children: [
+                  for (final b in [false, true])
+                    ChoiceChip(
+                      showCheckmark: false,
+                      selected: busy == b,
+                      label: Text(b ? '忙碌' : '空闲'),
+                      onSelected: (_) =>
+                          s.change((h) => h.setDuty(s.user, role, b)),
+                    ),
+                ],
+              )
+            else if (chef)
+              TextButton(
+                onPressed: () =>
+                    s.change((h) => h.setDuty(s.user, role, false)),
+                child: const Text('今天我来做饭'),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+Widget rolesPanel(PreviewSession s) => Wrap(
+  children: [
+    for (final role in ['chef', 'buyer'])
+      FilterChip(
+        label: Text(role == 'chef' ? '常设掌勺' : '采购员'),
+        selected: s.house.roles[s.user]!.contains(role),
+        onSelected: (on) {
+          final roles = {...s.house.roles[s.user]!};
+          if (on) {
+            roles.add(role);
+          } else {
+            roles.remove(role);
+          }
+          s.change((h) => h.setRoles(s.user, roles));
+        },
+      ),
+  ],
+);
+
+Widget historyPanel(PreviewSession s) {
+  final history = s.rows.entries.where((e) => e.value.closed).toList().reversed;
+  return ExpansionTile(
+    title: Text('历史餐次 · ${history.length}'),
+    children: [
+      for (final e in history)
+        ExpansionTile(
+          title: Text('${s.label(e.key)} · ${e.value.phase.label}'),
+          children: [
+            TableCard(
+              label: e.key.date,
+              row: e.value,
+              footer: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (final u in Member.values)
+                    Text(
+                      '${u.label} · 计划${e.value.planned[u]?.label ?? "在家吃"} · 实际${e.value.actual[u]?.label ?? "未登记"}',
+                    ),
+                  for (final n in e.value.needs)
+                    Text('${n.ingredient} ${n.quantity} · ${n.name ?? "未购买"}'),
+                  if (s.hasDraft(e.key))
+                    Text('已保留草稿 · ${s.draftSummary(e.key)}'),
+                ],
+              ),
+            ),
+          ],
+        ),
+    ],
+  );
+}
+
+Future<Notice?> messages(BuildContext context, PreviewSession s) =>
+    showModalBottomSheet<Notice>(
+      context: context,
+      useSafeArea: true,
+      builder: (ctx) => ListView(
+        padding: const EdgeInsets.all(14),
+        children: [
+          Text(
+            '消息中心 · ${s.user.label}',
+            style: Theme.of(ctx).textTheme.titleLarge,
+          ),
+          if (s.house.inbox.isEmpty) const ListTile(title: Text('暂无消息')),
+          for (final n in s.house.inbox)
+            ListTile(
+              leading: Icon(
+                n.read ? Icons.drafts_outlined : Icons.mark_email_unread,
+              ),
+              title: Text(n.title),
+              subtitle: Text(n.body),
+              onTap: () => Navigator.pop(ctx, n),
+            ),
+        ],
+      ),
+    );
+
+Future<Request?> newRequest(BuildContext context, PreviewSession s) {
+  final today = DateTime.parse(s.schedule.today);
+  var due = today;
+  String title = '', amount = '', unit = 'g', note = '', error = '';
+  return showDialog<Request>(
+    context: context,
+    builder: (c) => StatefulBuilder(
+      builder: (ctx, update) => AlertDialog(
+        scrollable: true,
+        title: const Text('添加采购订单'),
+        content: Column(
+          children: [
+            TextField(
+              onChanged: (v) => title = v.trim(),
+              decoration: const InputDecoration(labelText: '物品名称'),
+            ),
+            TextField(
+              onChanged: (v) => amount = v.trim(),
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              decoration: const InputDecoration(labelText: '数量'),
+            ),
+            Wrap(
+              children: [
+                for (final u in ['g', 'kg', 'ml', 'l'])
+                  ChoiceChip(
+                    selected: u == unit,
+                    label: Text(u),
+                    onSelected: (_) => update(() => unit = u),
+                  ),
+              ],
+            ),
+            TextButton(
+              onPressed: () async {
+                final d = await pickDay(c, today, due);
+                if (d != null && ctx.mounted) update(() => due = d);
+              },
+              child: Text('截止 ${dateOf(due)}'),
+            ),
+            TextField(
+              onChanged: (v) => note = v.trim(),
+              decoration: const InputDecoration(labelText: '备注'),
+            ),
+            if (error.isNotEmpty) Text(error),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () {
+              if (title.isEmpty ||
+                  !RegExp(r'^\d{1,8}(\.\d{1,3})?$').hasMatch(amount) ||
+                  double.parse(amount) <= 0) {
+                update(() => error = '请填写名称和正数，最多三位小数');
+                return;
+              }
+              Navigator.pop(c, (
+                title: title,
+                amount: (double.parse(amount) * 1000).round(),
+                unit: unit,
+                due: dateOf(due),
+                note: note,
+              ));
+            },
+            child: const Text('添加'),
+          ),
+        ],
+      ),
+    ),
+  );
+}

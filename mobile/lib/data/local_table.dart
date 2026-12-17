@@ -2,6 +2,12 @@ import '../domain/table.dart';
 import 'examples.dart';
 
 class _MealData {
+  _MealData(this.meal);
+  final Meal meal;
+  final planned = {for (final u in Member.values) u: Attendance.home};
+  final actual = <Member, Attendance>{};
+  bool get closed => phase == Phase.expired || phase == Phase.ended;
+
   Phase phase = Phase.open;
   int version = 1;
   final orders = <Member, Basket>{};
@@ -13,8 +19,13 @@ class _MealData {
   String idea = '';
 }
 
-class LocalTable implements TableStore {
-  final _rows = {for (final key in Meal.values) key: _MealData()};
+class LocalTable extends TableStore {
+  final _rows = <Meal, _MealData>{};
+  final _inboxes = {for (final u in Member.values) u: <Notice>[]};
+  final _requests = <String, Need>{};
+  final _prior = <String, Need>{};
+  final DateTime Function() clock;
+
   Meal? _previous;
   final _catalog = {for (final r in samples) r.id: r};
   int serial = 0;
@@ -32,18 +43,160 @@ class LocalTable implements TableStore {
     _catalog[key] = recipe.published(key, (before?.version ?? 0) + 1);
   }
 
-  LocalTable() {
-    final dinner = _rows[Meal.dinner]!;
-    dinner.phase = Phase.serving;
-    dinner.orders[Member.guest] = {'rice': Serving(samples.first, 2)};
-    dinner.menu = {'rice': samples.first};
+  LocalTable({this.clock = chinaNow}) {
+    schedule = Schedule(clock());
+    _tick();
   }
+  void _tick() {
+    final next = Schedule(clock());
+    if (next.today != schedule.today) duties.clear();
+    schedule = next;
+    for (final row in _rows.values) {
+      if (!row.meal.special && schedule.offset(row.meal) < -1 && !row.closed) {
+        row.phase = row.phase == Phase.serving ? Phase.ended : Phase.expired;
+        row.version++;
+      }
+    }
+    for (final m in schedule.pair) {
+      _rows.putIfAbsent(m, () => _MealData(m));
+    }
+  }
+
+  void _notify(
+    String title, {
+    Meal? meal,
+    String body = '',
+    bool cooks = false,
+    bool buyers = false,
+    String? also,
+  }) {
+    for (final u in Member.values) {
+      if (!cooks && !buyers ||
+          cooks && assigned(u, 'chef', meal?.date) ||
+          buyers && assigned(u, 'buyer') ||
+          u.name == also) {
+        _inboxes[u]!.insert(
+          0,
+          Notice(
+            'msg${++serial}',
+            title,
+            meal == null
+                ? body
+                : '${meal.date} ${meal.slot.label} ${meal.activity} $body',
+            mealId: meal?.name,
+          ),
+        );
+      }
+    }
+  }
+
+  @override
+  Future<void> markRead(Member user, Notice notice) async {
+    final list = _inboxes[user]!;
+    final i = list.indexWhere((n) => n.id == notice.id);
+    if (i >= 0) list[i] = notice.opened();
+  }
+
+  @override
+  Future<void> setRoles(Member user, Set<String> next) async {
+    roles[user] = {...next};
+    duties.removeWhere(
+      (key, d) => key.$1 == user && !d.temporary && !next.contains(key.$2),
+    );
+  }
+
+  @override
+  Future<void> setDuty(Member user, String role, bool busy) async {
+    final date = schedule.today;
+    _tick();
+    final temporary = !roles[user]!.contains(role);
+    if (date != schedule.today || temporary && role != 'chef') {
+      throw const TableError('分工已变化，请刷新');
+    }
+    duties[(user, role)] = (busy: busy, temporary: temporary, version: 1);
+  }
+
+  @override
+  Future<Meal> reserve(
+    Member user,
+    String date,
+    Slot slot,
+    String activity,
+  ) async {
+    _tick();
+    final m = activity.isEmpty
+        ? schedule.daily(date, slot)
+        : Meal('event-${++serial}', date, slot, activity: activity);
+    if (date.compareTo(schedule.today) < 0 ||
+        !m.special && schedule.offset(m) < -1) {
+      throw const TableError('该餐已轮出，请改选日期或餐次');
+    }
+    _rows.putIfAbsent(m, () => _MealData(m));
+    return m;
+  }
+
+  @override
+  Future<void> register(
+    Member user,
+    Meal m,
+    TableState seen,
+    Attendance value,
+  ) async {
+    _tick();
+    final r = _rows[m]!;
+    if (r.closed || r.version != seen.version) {
+      throw const TableError('餐次已变化，请刷新');
+    }
+    if (r.phase == Phase.serving) {
+      r.actual[user] = value;
+    } else {
+      r.planned[user] = value;
+      if (value != Attendance.home) r.orders.remove(user);
+      r.revisions[user] = seen.ownVersion + 1;
+      _update(r);
+    }
+    r.version++;
+  }
+
+  @override
+  Future<void> request(Member user, Request order) async {
+    _tick();
+    if (order.due.compareTo(schedule.today) < 0 ||
+        order.amount <= 0 ||
+        order.title.trim().isEmpty) {
+      throw const TableError('请检查物品、数量和截止日期');
+    }
+    if (_requests.values.any(
+      (n) =>
+          n.ingredient == order.title &&
+          ['needed', 'missing'].contains(n.status),
+    )) {
+      throw const TableError('同名物品已在待买清单中');
+    }
+    final id = 'custom-${++serial}';
+    _requests[id] = Need(
+      id: id,
+      version: 1,
+      demand: id,
+      amount: order.amount,
+      ingredient: order.title,
+      unit: order.unit,
+      confirmed: true,
+      note: order.note,
+      due: order.due,
+      owner: user.name,
+    );
+    _notify('新增采购订单', body: order.title, buyers: true);
+  }
+
   TableState _view(Member user, _MealData row) {
     final editable = [Phase.open, Phase.confirmed].contains(row.phase);
-    final chef = user == Member.chef;
+    final chef = assigned(user, 'chef', row.meal.date);
     final open = row.phase == Phase.open;
     return TableState(
       phase: row.phase,
+      planned: Map.unmodifiable(row.planned),
+      actual: Map.unmodifiable(row.actual),
       version: row.version,
       ownVersion: row.revisions[user] ?? 0,
       orders: {
@@ -53,7 +206,8 @@ class LocalTable implements TableStore {
       menu: Map.unmodifiable(row.menu),
       recommended: Set.unmodifiable(row.recommended),
       enabled: {
-        if (editable) 'submitVotes',
+        if (editable && row.planned[user] == Attendance.home) 'submitVotes',
+        if (row.meal.special && editable) 'endMeal',
         if (chef && editable) 'confirmMenu',
         if (open && chef) 'recommend',
         if (open && (chef || row.author == null || user == row.author))
@@ -64,10 +218,14 @@ class LocalTable implements TableStore {
           if (chef) 'cancelService',
         ],
       },
-      needs: editable ? List.unmodifiable(row.needs.values) : const [],
+      needs: List.unmodifiable(row.needs.values),
       impact:
           row.phase == Phase.confirmed &&
-          (_rows.values.any((r) => r.phase == Phase.serving) ||
+          (row.meal.date != schedule.today ||
+              !row.meal.special &&
+                  _rows.values.any(
+                    (r) => !r.meal.special && r.phase == Phase.serving,
+                  ) ||
               row.orders.values.any(
                 (o) => o.keys.any((k) => !row.menu.containsKey(k)),
               )),
@@ -75,8 +233,12 @@ class LocalTable implements TableStore {
   }
 
   @override
-  Future<Map<Meal, TableState>> load(Member user) async =>
-      _rows.map((m, row) => MapEntry(m, _view(user, row)));
+  Future<Map<Meal, TableState>> load(Member user) async {
+    _tick();
+    custom = List.unmodifiable(_requests.values);
+    inbox = List.unmodifiable(_inboxes[user]!);
+    return _rows.map((m, row) => MapEntry(m, _view(user, row)));
+  }
 
   void _update(_MealData row) {
     final view = _view(Member.chef, row);
@@ -84,7 +246,7 @@ class LocalTable implements TableStore {
     for (final dish in view.dishes.values) {
       final halves = dish.individual
           ? view.total(dish.id)
-          : 2 * Member.values.length;
+          : 2 * row.planned.values.where((a) => a == Attendance.home).length;
       for (final part in dish.parts.where((p) => !p.seasoning)) {
         final unit = switch (part.unit) {
           'kg' => 'g',
@@ -122,6 +284,15 @@ class LocalTable implements TableStore {
             old.unknown == e.value.unknown) {
           row.needs[id] = old;
         } else {
+          if (old?.actor != null) {
+            _notify(
+              '用量变化，请复核',
+              meal: row.meal,
+              body: name,
+              buyers: true,
+              also: old!.actor,
+            );
+          }
           row.needs[id] = Need(
             id: id,
             ingredient: name,
@@ -133,7 +304,10 @@ class LocalTable implements TableStore {
             demand: 'd${++serial}',
             buyer: old?.buyer,
             name: old?.name,
-            review: old?.buyer != null,
+            review: old?.actor != null,
+            status: old?.status ?? 'needed',
+            actor: old?.actor,
+            operation: old?.operation,
           );
         }
       }
@@ -150,27 +324,33 @@ class LocalTable implements TableStore {
     Need? item,
     String idea = '',
   }) async {
+    _tick();
     final row = _rows[meal]!;
     final current = _view(user, row);
     const stale = TableError('餐次已变化，请刷新后再操作');
-    if ([
-      TableAction.buy,
-      TableAction.undo,
-      TableAction.review,
-    ].contains(action)) {
-      final old = row.needs[item?.id];
+
+    if (action.purchase) {
+      final list = item?.due == null ? row.needs : _requests;
+      final old = list[item?.id];
       if (old == null ||
           old.version != item?.version ||
           !old.confirmed ||
-          row.phase != Phase.confirmed) {
+          old.due == null && row.phase != Phase.confirmed) {
         throw stale;
       }
-      if (action == TableAction.buy && old.buyer != null ||
-          action == TableAction.undo && old.buyer != user.name ||
+      if (action == TableAction.undo &&
+              (old.actor != user.name || old.operation == null) ||
           action == TableAction.review && !old.review) {
         throw stale;
       }
-      row.needs[old.id] = Need(
+      final undo = action == TableAction.undo;
+      final review = action == TableAction.review;
+      final previous = undo ? _prior[old.operation] : old;
+      if (previous == null) throw stale;
+      final preserve = undo || review;
+      final op = 'p${++serial}';
+      if (!preserve) _prior[op] = old;
+      list[old.id] = Need(
         id: old.id,
         version: old.version + 1,
         demand: old.demand,
@@ -179,9 +359,36 @@ class LocalTable implements TableStore {
         ingredient: old.ingredient,
         unknown: old.unknown,
         confirmed: true,
-        buyer: action == TableAction.undo ? null : old.buyer ?? user.name,
-        name: action == TableAction.undo ? null : old.name ?? user.label,
+        owner: old.owner,
+        due: old.due,
+        note: old.note,
+        status: preserve
+            ? previous.status
+            : action == TableAction.buy
+            ? 'bought'
+            : action.name,
+        actor: preserve ? previous.actor : user.name,
+        operation: preserve ? previous.operation : op,
+        buyer: preserve
+            ? previous.buyer
+            : action == TableAction.buy
+            ? user.name
+            : null,
+        name: preserve
+            ? previous.name
+            : action == TableAction.buy
+            ? user.label
+            : null,
       );
+      if (action == TableAction.missing) {
+        _notify(
+          '采购缺货',
+          meal: old.due == null ? meal : null,
+          body: old.ingredient,
+          cooks: true,
+          also: old.owner,
+        );
+      }
       return;
     }
     if (!current.enabled.contains(action.name)) throw stale;
@@ -197,12 +404,30 @@ class LocalTable implements TableStore {
             throw const TableError('菜谱已修改，请重新选菜');
           }
         }
+        final added = votes.keys
+            .where((id) => !current.mine(user).containsKey(id))
+            .toList();
+        final extra = added.any(
+          (id) => !row.recommended.contains(id) && !row.menu.containsKey(id),
+        );
+        if (extra ||
+            added.isNotEmpty && current.orders.values.every((o) => o.isEmpty)) {
+          _notify(
+            extra ? '追加待确认菜品' : '有人点餐',
+            meal: meal,
+            cooks: true,
+            buyers: extra,
+          );
+        }
         row.orders[user] = Map.of(votes);
         row.revisions[user] = current.ownVersion + 1;
       case TableAction.recommend:
         row.recommended = votes.keys.toSet();
       case TableAction.editIdea:
         if (idea.runes.length > 160) throw const TableError('随心菜最多 160 字');
+        if (idea.trim().isNotEmpty && row.idea != idea.trim()) {
+          _notify('随心菜', meal: meal, cooks: true);
+        }
         row.idea = idea.trim();
         if (row.idea.isEmpty) {
           row.author = null;
@@ -217,29 +442,42 @@ class LocalTable implements TableStore {
       case TableAction.cancelMenu:
         row.phase = Phase.open;
         row.menu = {};
+
       case TableAction.serve:
-        _previous = null;
-        for (final entry in _rows.entries) {
-          if (entry.value.phase == Phase.serving) {
-            _previous = entry.key;
-            entry.value.phase = Phase.ended;
-            entry.value.version++;
+        if (!meal.special) {
+          _previous = null;
+          for (final e in _rows.entries) {
+            if (!e.key.special && e.value.phase == Phase.serving) {
+              _previous = e.key;
+              e.value.phase = Phase.ended;
+              e.value.version++;
+            }
           }
         }
         row.phase = Phase.serving;
       case TableAction.cancelService:
         row.phase = Phase.confirmed;
-        if (_previous != null) {
-          _rows[_previous]!.phase = Phase.serving;
-          _rows[_previous]!.version++;
+        row.actual.clear();
+        if (!meal.special) {
+          if (_previous != null && schedule.offset(_previous!) >= -1) {
+            _rows[_previous]!.phase = Phase.serving;
+            _rows[_previous]!.version++;
+          }
+          _previous = null;
         }
-        _previous = null;
       case TableAction.endMeal:
         row.phase = Phase.ended;
-        _previous = null;
+        if (!meal.special) _previous = null;
       default:
         throw stale;
     }
+    const titles = {
+      TableAction.confirmMenu: '菜单已确认',
+      TableAction.cancelMenu: '取消确认',
+      TableAction.serve: '开饭啦',
+      TableAction.cancelService: '取消开饭',
+    };
+    if (titles.containsKey(action)) _notify(titles[action]!, meal: meal);
     row.version++;
     _update(row);
   }

@@ -1,3 +1,5 @@
+import 'family_controls.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../features/ordering/contract/selection.dart';
@@ -5,7 +7,11 @@ import '../features/ordering/application/session.dart';
 import '../features/ordering/presentation/ordering.dart';
 import '../features/ordering/presentation/table_card.dart';
 
-typedef Navigate = void Function(Destination page, [Meal? meal]);
+typedef Navigate = void Function(
+  Destination page, [
+  Meal? meal,
+  Booking? booking,
+]);
 typedef Perform = void Function(Meal meal, TableAction action, {Need? item});
 
 class MealPages extends StatelessWidget {
@@ -25,7 +31,7 @@ class MealPages extends StatelessWidget {
     final page = session.page;
     final meal = session.meal;
     final row = session.rows[meal];
-    final chef = session.user == Member.chef;
+    final chef = session.house.assigned(session.user, 'chef', meal?.date);
     final children = <Widget>[];
     Widget? footer;
     Widget title(String text) => Padding(
@@ -44,41 +50,55 @@ class MealPages extends StatelessWidget {
           child: Text(label),
         );
     if (page == Destination.hall) {
-      final entries =
-          session.rows.entries
-              .where(
-                (e) =>
+      final entries = session.rows.entries
+          .where(
+            (e) =>
+                !e.value.closed &&
+                (session.schedule.visible(e.key) ||
+                    e.key.special ||
                     e.value.phase == Phase.serving ||
-                    e.value.dishes.isNotEmpty ||
-                    e.value.idea.isNotEmpty,
-              )
-              .toList()
-            ..sort(
-              (a, b) => (b.value.phase == Phase.serving ? 1 : 0).compareTo(
-                a.value.phase == Phase.serving ? 1 : 0,
-              ),
-            );
+                    session.focus == e.key),
+          )
+          .toList();
+      int priority(Meal m) => session.focus == m
+          ? 0
+          : session.rows[m]!.phase == Phase.serving
+          ? 1
+          : m == session.next
+          ? 2
+          : m.special
+          ? 4
+          : 3;
+      entries.sort((a, b) => priority(a.key).compareTo(priority(b.key)));
       children.add(title('家庭餐桌'));
       if (entries.isEmpty) children.add(const Text('还没有人点菜'));
       for (final entry in entries) {
         final m = entry.key;
         final v = entry.value;
-        final card = TableCard(
-          label: session.label(m),
-          row: v,
-          footer: Wrap(
-            children: [
-              if (v.phase == Phase.serving)
-                link('查看采购', Destination.purchase, m),
-              if (v.phase == Phase.open || v.phase == Phase.confirmed)
-                link('查看厨房', Destination.kitchen, m),
-              if (v.enabled.contains('endMeal'))
-                TextButton(
-                  onPressed: () => perform(m, TableAction.endMeal),
-                  child: const Text('结束用餐'),
-                ),
-            ],
-          ),
+        final card = Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            AttendancePanel(session, m),
+            TableCard(
+              label: session.label(m),
+              row: v,
+              footer: Wrap(
+                children: [
+                  if (v.phase == Phase.serving)
+                    link('查看采购', Destination.purchase, m),
+                  if (v.enabled.contains('submitVotes'))
+                    link('去点餐', Destination.order, m),
+                  if (v.phase == Phase.open || v.phase == Phase.confirmed)
+                    link('查看厨房', Destination.kitchen, m),
+                  if (v.enabled.contains('endMeal'))
+                    TextButton(
+                      onPressed: () => perform(m, TableAction.endMeal),
+                      child: const Text('结束用餐'),
+                    ),
+                ],
+              ),
+            ),
+          ],
         );
         children.add(
           entry == entries.first
@@ -89,12 +109,7 @@ class MealPages extends StatelessWidget {
                 ),
         );
       }
-      final next =
-          (session.connected
-                  ? [Meal.lunch, Meal.dinner]
-                  : [Meal.breakfast, Meal.dinner, Meal.lunch])
-              .where((m) => session.rows[m]!.enabled.contains('submitVotes'))
-              .firstOrNull;
+      final next = session.next;
       if (next != null) {
         children.add(
           Padding(
@@ -128,13 +143,20 @@ class MealPages extends StatelessWidget {
             child: ListTile(
               leading: CircleAvatar(child: Text(member.label[1])),
               title: Text(member.label),
-              subtitle: Text(member == Member.chef ? '掌勺 · 可采购' : '家庭成员 · 可采购'),
+              subtitle: Text(
+                session.house.assigned(member, 'chef')
+                    ? '今日掌勺 · 可采购'
+                    : '家庭成员 · 可采购',
+              ),
               trailing: member == session.user
                   ? const Icon(Icons.check_circle)
                   : null,
               onTap: () => session.switchUser(member),
             ),
           ),
+        title('我的分工'),
+        rolesPanel(session),
+        historyPanel(session),
         title('数据来源'),
         Card(
           child: ListTile(
@@ -153,31 +175,59 @@ class MealPages extends StatelessWidget {
         ),
       ]);
     } else if (meal != null && row != null) {
+      final tabs = Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          IconButton(
+            tooltip: '日期与预约',
+            icon: const Icon(Icons.calendar_month_outlined),
+            onPressed: () async {
+              final request = await chooseMeal(context, session);
+              if (request != null && context.mounted) {
+                final target = session.rows.keys
+                    .where((m) => m.name == request.id)
+                    .firstOrNull;
+                navigate(page, target, target == null ? request : null);
+              }
+            },
+          ),
+          if (page == Destination.order && !row.closed)
+            AttendancePanel(session, meal, compact: true),
+          for (final m in {
+            if (!session.pair.contains(meal)) meal,
+            ...session.pair,
+          })
+            ChoiceChip(
+              label: Text(session.label(m)),
+              showCheckmark: false,
+              selected: meal == m,
+              onSelected: (_) => navigate(page, m),
+            ),
+        ],
+      );
       children.add(
-        Wrap(
-          spacing: 5,
-          children: [
-            for (final m in Meal.values)
-              ChoiceChip(
-                label: Text(session.label(m)),
-                showCheckmark: false,
-                selected: meal == m,
-                onSelected: (_) => navigate(page, m),
-              ),
-          ],
-        ),
+        SingleChildScrollView(scrollDirection: Axis.horizontal, child: tabs),
       );
       if (page == Destination.order) {
         if (row.enabled.contains('submitVotes')) {
           return Ordering(
             session,
-            children.first,
+            tabs,
             (action) => perform(meal, action),
             key: ValueKey((session.user, meal)),
           );
         } else {
           children.addAll([
-            title('本餐已停止点餐'),
+            title(
+              row.phase == Phase.serving || row.closed
+                  ? '本餐已停止点餐'
+                  : '登记为在家吃后可以点餐',
+            ),
+            if (!row.closed) AttendancePanel(session, meal),
+            if (session.hasDraft(meal))
+              Text(
+                '已保留草稿 · ${session.selected.values.map((v) => v.recipe.title).join("、")}',
+              ),
             TableCard(
               label: session.label(meal),
               row: row,
@@ -186,17 +236,9 @@ class MealPages extends StatelessWidget {
           ]);
         }
       } else if (page == Destination.kitchen) {
-        children.add(title('掌勺看板'));
+        children.add(WorkPanel(session, 'chef'));
         if (!chef) {
-          children.add(
-            Card(
-              child: ListTile(
-                leading: const CircleAvatar(child: Text('林')),
-                title: const Text('小林 · 掌勺'),
-                subtitle: Text('${session.label(meal)} · ${row.phase.label}'),
-              ),
-            ),
-          );
+          children.add(Text('${session.label(meal)} · 暂无本餐掌勺权限'));
         } else {
           children.add(
             TableCard(
@@ -229,10 +271,11 @@ class MealPages extends StatelessWidget {
         }
       } else {
         children.addAll([
+          WorkPanel(session, 'buyer'),
           title('采购清单'),
           Text('${session.label(meal)} · ${row.phase.label}'),
         ]);
-        if (row.needs.isEmpty) {
+        if (row.needs.isEmpty && session.house.custom.isEmpty) {
           children.add(
             const Card(
               child: ListTile(
@@ -242,38 +285,98 @@ class MealPages extends StatelessWidget {
             ),
           );
         }
-        for (final need in row.needs) {
-          final bought = need.buyer != null;
-          final confirmed = need.confirmed && row.phase == Phase.confirmed;
+
+        footer = FilledButton.icon(
+          icon: const Icon(Icons.add),
+          label: const Text('添加订单'),
+          onPressed: () async {
+            final order = await newRequest(context, session);
+            if (order != null && context.mounted) {
+              await session.change((h) => h.request(session.user, order));
+            }
+          },
+        );
+        for (final need in [
+          ...row.needs.where((n) => n.confirmed),
+          ...session.house.custom,
+          ...row.needs.where((n) => !n.confirmed),
+        ]) {
+          final own = need.due != null;
+          final confirmed = own || need.confirmed;
+          final editable = own || confirmed && row.phase == Phase.confirmed;
+          final bought = need.status == 'bought';
+          final available = need.status == 'available';
+          final done = bought || available;
+          final missing = need.status == 'missing';
+          final actor = Member.values
+              .where((u) => u.name == need.actor)
+              .firstOrNull
+              ?.label;
           children.add(
             Card(
-              color: confirmed
-                  ? const Color(0xffedf1df)
-                  : const Color(0xffffe9cd),
+              color: done
+                  ? const Color(0xffefeeec)
+                  : own
+                  ? const Color(0xffece5fb)
+                  : confirmed
+                  ? const Color(0xffe7f1df)
+                  : const Color(0xffffead1),
               child: Padding(
-                padding: const EdgeInsets.all(16),
+                padding: const EdgeInsets.all(12),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Text(confirmed ? '已确认 · 参考用量' : '待确认 · 暂不购买'),
+                    Text(
+                      own
+                          ? '自定义订单 · ${Member.values.byName(need.owner!).label} · 截止 ${need.due}'
+                          : confirmed
+                          ? '已确认 · 参考用量'
+                          : '待确认 · 暂不购买',
+                    ),
                     Text(
                       '${need.ingredient}  ${need.quantity}',
                       style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                        decoration: bought ? TextDecoration.lineThrough : null,
-                        color: bought ? Colors.grey.shade700 : null,
+                        decoration: done ? TextDecoration.lineThrough : null,
                       ),
                     ),
+                    if (need.note.isNotEmpty) Text(need.note),
                     if (bought) Text('${need.name} 已买'),
+                    if (available || missing)
+                      Text('${actor ?? ""} · ${missing ? "缺货" : "家里有"}'),
                     if (need.review) const Text('用量已变，请核对已买数量'),
-                    if (confirmed && need.review)
+                    if (editable && need.review)
                       act('已核对', meal, TableAction.review, item: need)
-                    else if (confirmed && !bought)
-                      act('标为已买', meal, TableAction.buy, item: need)
-                    else if (confirmed && need.buyer == session.user.name)
-                      TextButton(
-                        onPressed: () =>
-                            perform(meal, TableAction.undo, item: need),
-                        child: const Text('撤销已买'),
+                    else if (editable)
+                      Wrap(
+                        spacing: 6,
+                        children: [
+                          if (!done)
+                            act('标为已买', meal, TableAction.buy, item: need),
+                          if (!done && !missing)
+                            ActionChip(
+                              label: const Text('缺货'),
+                              onPressed: () => perform(
+                                meal,
+                                TableAction.missing,
+                                item: need,
+                              ),
+                            ),
+                          if (!done)
+                            ActionChip(
+                              label: const Text('家里有'),
+                              onPressed: () => perform(
+                                meal,
+                                TableAction.available,
+                                item: need,
+                              ),
+                            ),
+                          if (need.actor == session.user.name)
+                            TextButton(
+                              onPressed: () =>
+                                  perform(meal, TableAction.undo, item: need),
+                              child: Text(bought ? '撤销已买' : '撤销标记'),
+                            ),
+                        ],
                       ),
                   ],
                 ),

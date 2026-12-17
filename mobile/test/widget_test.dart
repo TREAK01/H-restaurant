@@ -2,12 +2,13 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hejiali/main.dart';
 
+DateTime evening() => DateTime.utc(2026, 12, 17, 19);
 void main() {
   testWidgets('调量不点餐，离开可取消、保留、丢弃，页面选择独立', (tester) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    await tester.pumpWidget(const HejialiApp());
+    await tester.pumpWidget(const HejialiApp(clock: evening));
     await tester.pumpAndSettle();
     Future<void> tap(String label) async {
       await tester.tap(find.text(label).last);
@@ -26,10 +27,10 @@ void main() {
     expect(find.text('我点的菜 · 1'), findsOneWidget);
     await tap('厨房');
     await tap('保留草稿');
-    expect(find.textContaining('今天晚餐 ·'), findsOneWidget);
-    await tap('今天午餐');
+    expect(find.textContaining('明天早餐 ·'), findsOneWidget);
+    await tap('今天晚餐');
     await tap('采购');
-    expect(find.textContaining('今天晚餐 ·'), findsOneWidget);
+    expect(find.textContaining('明天早餐 ·'), findsOneWidget);
     await tap('点餐');
     expect(find.text('我点的菜 · 1'), findsOneWidget);
     await tap('今天晚餐');
@@ -37,13 +38,13 @@ void main() {
     await tap('明天早餐');
     expect(find.text('我点的菜 · 0'), findsOneWidget);
     await tap('厨房');
-    expect(find.textContaining('今天午餐 ·'), findsOneWidget);
+    expect(find.textContaining('今天晚餐 ·'), findsOneWidget);
   });
   testWidgets('两人点餐、掌勺确认、阿远采购', (tester) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    await tester.pumpWidget(const HejialiApp());
+    await tester.pumpWidget(const HejialiApp(clock: evening));
     await tester.pumpAndSettle();
     Future<void> tap(String label) async {
       final button = find.text(label).last;
@@ -91,7 +92,7 @@ void main() {
     expect(find.text('标为已买'), findsOneWidget);
   });
   testWidgets('分类、搜索、推荐和随心菜', (tester) async {
-    await tester.pumpWidget(const HejialiApp());
+    await tester.pumpWidget(const HejialiApp(clock: evening));
     await tester.pumpAndSettle();
     Future<void> tap(String label) async {
       await tester.tap(find.text(label).last);
@@ -115,7 +116,7 @@ void main() {
     expect(find.textContaining('今天烤年糕'), findsOneWidget);
   });
   testWidgets('新建菜谱、添加食材、检查详情与长按编辑', (tester) async {
-    await tester.pumpWidget(const HejialiApp());
+    await tester.pumpWidget(const HejialiApp(clock: evening));
     await tester.pumpAndSettle();
     Future<void> tap(String label) async {
       await tester.tap(find.text(label).last);
@@ -142,6 +143,113 @@ void main() {
     await tap('保存');
     expect(find.text('青豆焖饭'), findsOneWidget);
   });
+  testWidgets('登记二次确认、取消与移除点菜', (tester) async {
+    await tester.pumpWidget(const HejialiApp(clock: evening));
+    await tester.pumpAndSettle();
+    Future<void> tap(String label) async {
+      await tester.tap(find.text(label).last);
+      await tester.pumpAndSettle();
+    }
+
+    await tap('点餐');
+    await tester.tap(find.byKey(const Key('add-rice')));
+    await tester.pumpAndSettle();
+    await tap('提交点餐');
+    await tap('大厅');
+    await tap('待确定');
+    expect(find.text('确认移除'), findsOneWidget);
+    await tap('取消');
+    expect(find.textContaining('白米饭'), findsOneWidget);
+    await tap('不在家吃');
+    await tap('确认移除');
+    expect(find.textContaining('白米饭'), findsNothing);
+    expect(find.textContaining('1 人在家吃'), findsOneWidget);
+  });
+  testWidgets('取消草稿切换不会创建空活动', (tester) async {
+    await tester.pumpWidget(const HejialiApp(clock: evening));
+    await tester.pumpAndSettle();
+    Future<void> tap(String label) async {
+      await tester.tap(find.text(label).last);
+      await tester.pumpAndSettle();
+    }
+
+    await tap('点餐');
+    await tester.tap(find.byKey(const Key('add-rice')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('日期与预约'));
+    await tester.pumpAndSettle();
+    await tap('特别活动');
+    await tester.enterText(find.byType(TextField).last, '临时宴请');
+    await tap('打开餐次');
+    await tap('取消');
+    expect(find.text('我点的菜 · 1'), findsOneWidget);
+    await tap('大厅');
+    await tap('保留草稿');
+    expect(find.textContaining('临时宴请'), findsNothing);
+  });
+  testWidgets('创建特别活动与手动结束', (tester) async {
+    await tester.pumpWidget(const HejialiApp(clock: evening));
+    await tester.pumpAndSettle();
+    Future<void> tap(String label) async {
+      await tester.tap(find.text(label).last);
+      await tester.pumpAndSettle();
+    }
+
+    await tap('点餐');
+    await tester.tap(find.byTooltip('日期与预约'));
+    await tester.pumpAndSettle();
+    await tap('特别活动');
+    await tester.enterText(find.byType(TextField).last, '团聚');
+    await tap('打开餐次');
+    expect(find.textContaining('团聚'), findsWidgets);
+    await tap('大厅');
+    await tap('明天早餐 · 团聚 · 等待确认');
+    await tester.drag(find.byType(ListView).first, const Offset(0, -300));
+    await tester.pumpAndSettle();
+    await tap('结束用餐');
+    await tap('继续');
+    await tap('我的');
+    expect(find.text('历史餐次 · 1'), findsOneWidget);
+  });
+  testWidgets('临时掌勺和跨餐采购订单、消息已读', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(const HejialiApp(clock: evening));
+    await tester.pumpAndSettle();
+    Future<void> tap(String label) async {
+      final f = find.text(label).last;
+      await tester.ensureVisible(f);
+      await tester.pumpAndSettle();
+      await tester.tap(f);
+      await tester.pumpAndSettle();
+    }
+
+    await tap('我的');
+    await tap('阿远');
+    await tap('厨房');
+    await tap('今天我来做饭');
+    await tap('忙碌');
+    expect(find.textContaining('阿远 · 今日掌勺 · 忙碌'), findsOneWidget);
+    await tap('采购');
+    await tap('添加订单');
+    await tester.enterText(find.byType(TextField).first, '酱油');
+    await tester.enterText(find.byType(TextField).at(1), '500');
+    await tap('ml');
+    await tap('添加');
+    expect(find.text('酱油  500 ml'), findsOneWidget);
+    await tap('今天晚餐');
+    await tap('缺货');
+    expect(find.textContaining('阿远 · 缺货'), findsOneWidget);
+    await tap('家里有');
+    expect(find.textContaining('阿远 · 家里有'), findsOneWidget);
+    await tester.tap(find.byTooltip('消息中心'));
+    await tester.pumpAndSettle();
+    await tap('新增采购订单');
+    await tester.tap(find.byTooltip('消息中心'));
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.drafts_outlined), findsOneWidget);
+  });
   for (final width in [360, 390, 393, 402, 430]) {
     testWidgets('五页布局 ${width}px', (tester) async {
       tester.view.physicalSize = Size(width.toDouble(), 780);
@@ -151,7 +259,7 @@ void main() {
         tester.platformDispatcher.textScaleFactorTestValue = 2;
         addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
       }
-      await tester.pumpWidget(const HejialiApp());
+      await tester.pumpWidget(const HejialiApp(clock: evening));
       await tester.pumpAndSettle();
       for (final label in ['点餐', '厨房', '采购', '我的', '大厅']) {
         await tester.tap(

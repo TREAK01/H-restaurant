@@ -11,22 +11,88 @@ class PreviewSession extends ChangeNotifier {
   Destination get page => _page;
   Member _user = Member.chef;
   Member get user => _user;
-  TableStore _store = LocalTable();
+  PreviewSession({this.clock = chinaNow}) : _store = LocalTable(clock: clock);
+  final DateTime Function() clock;
+  TableStore _store;
+  Household get house => _store;
+  Schedule get schedule => house.schedule;
+  List<Meal> get active => rows.keys.where((m) => !rows[m]!.closed).toList();
+  List<Meal> get pair =>
+      active.where(schedule.visible).toList()
+        ..sort((a, b) => schedule.offset(a).compareTo(schedule.offset(b)));
+  Meal? get next => [
+    ...pair.reversed,
+    ...active.where((m) => !m.special && !schedule.visible(m)),
+  ].where((m) => rows[m]!.phase != Phase.serving).firstOrNull;
+  Meal? focus;
+  void _defaults() {
+    final primary =
+        pair.where((m) => rows[m]!.phase == Phase.serving).firstOrNull ??
+        pair.lastOrNull ??
+        active.firstOrNull ??
+        rows.keys.last;
+    for (final tab in [
+      Destination.order,
+      Destination.purchase,
+      Destination.kitchen,
+    ]) {
+      final old = _meals[tab];
+      if (old == null || !rows.containsKey(old)) {
+        _meals[tab] = tab == Destination.order ? next ?? primary : primary;
+      }
+    }
+  }
+
+  Future<bool> change(Future<void> Function(Household h) fn) => _run(() async {
+    await fn(house);
+    _rows = await _store.load(user);
+    _defaults();
+  });
+  Future<Meal?> book(String date, Slot slot, String activity) async {
+    Meal? target;
+    final ok = await change((h) async {
+      target = activity.isEmpty
+          ? rows.keys
+                .where((m) => !m.special && m.date == date && m.slot == slot)
+                .firstOrNull
+          : null;
+      target ??= await h.reserve(user, date, slot, activity);
+    });
+    return ok ? target : null;
+  }
+
+  String draftSummary(Meal m) {
+    final basket = _drafts[(user, m)]?.votes;
+    if (basket == null || basket.isEmpty) return '待撤票';
+    return basket.values
+        .map(
+          (v) =>
+              '${v.recipe.title}${v.recipe.individual ? " ${Selection.format(v.halves)}份" : ""} ${v.note}',
+        )
+        .join('、');
+  }
+
+  bool hasDraft(Meal m) => _drafts.containsKey((user, m));
+  Future<bool> attend(Meal m, TableState seen, Attendance value) =>
+      change((h) async {
+        await h.register(user, m, seen, value);
+        if (seen.phase != Phase.serving && value != Attendance.home) {
+          _drafts.remove((user, m));
+          _amounts.removeWhere((k, _) => k.$1 == user && k.$2 == m);
+        }
+      });
+
   bool get connected => _store is MockTable;
   bool busy = false;
   String? error;
   bool _disposed = false;
-  final _meals = {
-    Destination.order: Meal.breakfast,
-    Destination.kitchen: Meal.dinner,
-    Destination.purchase: Meal.dinner,
-  };
+  final _meals = <Destination, Meal>{};
   final _amounts = <(Member, Meal, String), int>{};
   final _drafts = <(Member, Meal), _Draft>{};
   Map<Meal, TableState> _rows = {};
   Map<Meal, TableState> get rows => Map.unmodifiable(_rows);
   Meal? get meal => _meals[page];
-  String label(Meal m) => m.caption(connected);
+  String label(Meal m) => m.caption(schedule.now);
   (Member, Meal) get _key => (user, _meals[Destination.order]!);
 
   List<Recipe> get recipes => _store.recipes;
@@ -55,6 +121,7 @@ class PreviewSession extends ChangeNotifier {
       if (decision == ExitDecision.discard) discard();
     }
     _page = to.page;
+    focus = page == Destination.hall ? to.meal : null;
     if (to.meal != null && _meals.containsKey(page)) _meals[page] = to.meal!;
     _changed();
   }
@@ -92,6 +159,7 @@ class PreviewSession extends ChangeNotifier {
   Future<bool> publish(Recipe r) => _run(() async {
     await _store.publish(user, r);
     _rows = await _store.load(user);
+    _defaults();
   });
   void _changed() {
     if (!_disposed) notifyListeners();
@@ -116,16 +184,40 @@ class PreviewSession extends ChangeNotifier {
     return false;
   }
 
+  Future<void> rotate() async {
+    if (connected ||
+        busy ||
+        rows.isEmpty ||
+        Schedule(clock()).current == schedule.current) {
+      return;
+    }
+    final old = schedule.current;
+    final oldPair = pair;
+    if (await refresh()) {
+      for (final e in _meals.entries.toList()) {
+        if (!oldPair.contains(e.value) || hasDraft(e.value)) continue;
+        if (rows[e.value]!.closed ||
+            e.key == Destination.order &&
+                schedule.index(e.value.date, e.value.slot) == old) {
+          _meals[e.key] = next ?? pair.lastOrNull ?? e.value;
+        }
+      }
+      _changed();
+    }
+  }
+
   Future<bool> refresh() => _run(() async {
     _rows = await _store.load(user);
+    _defaults();
   });
   Future<bool> switchUser(Member next) => _run(() async {
     final fresh = await _store.load(next);
     _rows = fresh;
     _user = next;
+    _defaults();
   });
   Future<bool> switchSource() => _run(() async {
-    final TableStore next = connected ? LocalTable() : MockTable();
+    final TableStore next = connected ? LocalTable(clock: clock) : MockTable();
     try {
       final fresh = await next.load(Member.chef);
       _store.close();
@@ -134,13 +226,9 @@ class PreviewSession extends ChangeNotifier {
       _user = Member.chef;
       _amounts.clear();
       _drafts.clear();
-      for (final tab in _meals.keys) {
-        _meals[tab] = connected
-            ? Meal.lunch
-            : tab == Destination.order
-            ? Meal.breakfast
-            : Meal.dinner;
-      }
+      _meals.clear();
+      focus = null;
+      _defaults();
     } catch (_) {
       next.close();
       rethrow;
@@ -170,6 +258,7 @@ class PreviewSession extends ChangeNotifier {
       _amounts.removeWhere((k, _) => k.$1 == user && k.$2 == _key.$2);
     }
     _rows = await _store.load(user);
+    _defaults();
   });
   @override
   void dispose() {

@@ -1,16 +1,8 @@
 import 'recipe.dart';
 export 'recipe.dart';
 
-enum Meal {
-  lunch('今天午餐'),
-  dinner('今天晚餐'),
-  breakfast('明天早餐');
-
-  const Meal(this.label);
-  final String label;
-  String caption(bool connected) =>
-      connected && this == breakfast ? '今天早餐' : label;
-}
+import 'household.dart';
+export 'household.dart';
 
 enum Member {
   chef('小林'),
@@ -33,6 +25,11 @@ enum Phase {
 
 class Need {
   const Need({
+    this.status = 'needed',
+    this.actor,
+    this.due,
+    this.note = '',
+    this.owner,
     required this.id,
     required this.version,
     required this.demand,
@@ -46,6 +43,8 @@ class Need {
     this.review = false,
     this.operation,
   });
+  final String status, note;
+  final String? actor, due, owner;
   final String id, demand;
   final int version, amount;
   final String ingredient, unit;
@@ -58,6 +57,8 @@ class Need {
 
 class TableState {
   const TableState({
+    this.planned = const {},
+    this.actual = const {},
     this.phase = Phase.open,
     this.version = 1,
     this.ownVersion = 0,
@@ -69,6 +70,11 @@ class TableState {
     this.recommended = const {},
     this.menu = const {},
   });
+  final Map<Member, Attendance> planned, actual;
+  bool get closed => phase == Phase.ended || phase == Phase.expired;
+  Attendance attendance(Member u) => phase == Phase.serving
+      ? actual[u] ?? planned[u] ?? Attendance.home
+      : planned[u] ?? Attendance.home;
   final Phase phase;
   final int version, ownVersion;
   final Map<Member, Basket> orders;
@@ -114,12 +120,14 @@ enum TableAction {
   serve,
   cancelService,
   endMeal,
+  missing,
+  available,
   buy,
   undo,
   review,
 }
 
-abstract interface class TableStore {
+abstract class TableStore extends Household {
   List<Recipe> get recipes;
   List<String> get categories;
   Future<void> publish(Member user, Recipe recipe);
@@ -139,4 +147,14 @@ abstract interface class TableStore {
 class TableError implements Exception {
   const TableError(this.message);
   final String message;
+}
+
+extension PurchaseAction on TableAction {
+  bool get purchase => [
+    TableAction.buy,
+    TableAction.missing,
+    TableAction.available,
+    TableAction.undo,
+    TableAction.review,
+  ].contains(this);
 }

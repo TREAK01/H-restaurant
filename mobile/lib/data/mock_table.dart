@@ -8,9 +8,110 @@ import '../domain/table.dart';
 typedef Json = Map<String, dynamic>;
 
 /// Only for the bundled 1.1 test service on loopback. No production secrets.
-class MockTable implements TableStore {
+class MockTable extends TableStore {
   MockTable({this.port = 8173});
   final int port;
+  final _versions = <Member, int>{};
+  Meal parseMeal(Json m) => Meal(
+    m['id'],
+    m['local_date'],
+    Slot.values.byName(m['slot_id']),
+    activity: m['booking_mode'] == 'special'
+        ? m['activity_name'] ?? '特别活动'
+        : '',
+  );
+  @override
+  Future<Meal> reserve(
+    Member user,
+    String date,
+    Slot slot,
+    String activity,
+  ) async => parseMeal(
+    await _send(
+      user,
+      'meals',
+      method: 'POST',
+      body: {
+        'slot_id': slot.name,
+        'local_date': date,
+        'booking_mode': activity.isEmpty ? 'daily' : 'special',
+        if (activity.isNotEmpty) 'activity_name': activity,
+      },
+    ),
+  );
+  @override
+  Future<void> register(
+    Member user,
+    Meal m,
+    TableState seen,
+    Attendance value,
+  ) async {
+    final serving = seen.phase == Phase.serving;
+    await _send(
+      user,
+      'meals/${m.name}/${serving ? "actual-attendance" : "attendance"}',
+      method: 'PUT',
+      body: serving
+          ? {'expected_version': seen.version, 'actual': value.name}
+          : {
+              'expected_version': seen.ownVersion,
+              'planned': value.name,
+              'confirm_removal': seen.mine(user).isNotEmpty,
+            },
+    );
+  }
+
+  @override
+  Future<void> setDuty(Member user, String role, bool busy) async {
+    await _send(
+      user,
+      'me/duties/$role',
+      method: 'PUT',
+      body: {
+        'expected_version': duties[(user, role)]?.version ?? 0,
+        'local_date': schedule.today,
+        'busy': busy,
+        'temporary': !roles[user]!.contains(role),
+      },
+    );
+  }
+
+  @override
+  Future<void> setRoles(Member user, Set<String> roles) async {
+    await _send(
+      user,
+      'me/roles',
+      method: 'PUT',
+      body: {'expected_version': _versions[user], 'roles': roles.toList()},
+    );
+  }
+
+  @override
+  Future<void> request(Member user, Request order) async {
+    await _send(
+      user,
+      'custom-orders',
+      method: 'POST',
+      body: {
+        'name': order.title,
+        'amount_scaled': order.amount,
+        'unit_id': order.unit,
+        'due_date': order.due,
+        'note': order.note,
+      },
+    );
+  }
+
+  @override
+  Future<void> markRead(Member user, Notice notice) async {
+    await _send(
+      user,
+      'me/messages/${notice.id}/read',
+      method: 'PUT',
+      body: {'read': true},
+    );
+  }
+
   final _client = HttpClient()..connectionTimeout = const Duration(seconds: 3);
   final _random = Random.secure();
   String _uuid() => 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replaceAllMapped(
@@ -131,9 +232,33 @@ class MockTable implements TableStore {
     final items = (await _send(user, 'items') as List).cast<Json>();
     final meals = (await _send(user, 'meals') as List).cast<Json>();
     final result = <Meal, TableState>{};
-    for (final meal in Meal.values) {
+    Need need(Json i) => Need(
+      id: i['id'],
+      actor: i['operator'],
+      status: i['status'],
+      due: i['due_date'],
+      owner: i['member_id'],
+      note: i['note'] ?? '',
+      version: i['version'],
+      demand: i['demand_id'],
+      amount: i['amount_scaled'] ?? 0,
+      ingredient: i['ingredient_text'],
+      unit: i['unit_id'] ?? '',
+      confirmed: i['stage'] == 'confirmed',
+      unknown: i['has_unknown'],
+      buyer: i['buyer_id'],
+      name: i['buyer_name'],
+      operation: i['operation_id'],
+      review: i['review_needed'],
+    );
+    final members = (await _send(user, 'members') as List).cast<Json>();
+    final work = (await _send(user, 'duties') as List).cast<Json>();
+    final messages = (await _send(user, 'me/messages') as List).cast<Json>();
+    for (final m in meals.where(
+      (m) => Slot.values.any((slot) => slot.name == m['slot_id']),
+    )) {
+      final meal = parseMeal(m);
       final key = meal.name;
-      final m = meals.firstWhere((m) => m['id'] == key);
       final own = await _send(user, 'meals/$key/my-votes') as Json;
       final orders = <Member, Basket>{};
       for (final v in m['votes']) {
@@ -164,6 +289,19 @@ class MockTable implements TableStore {
         version: m['version'],
         ownVersion: own['version'],
         orders: orders,
+        planned: {
+          for (final a in m['attendance'])
+            Member.values.byName(a['member_id']): Attendance.values.byName(
+              a['planned'],
+            ),
+        },
+        actual: {
+          for (final a in m['attendance'])
+            if (a['actual'] != null)
+              Member.values.byName(a['member_id']): Attendance.values.byName(
+                a['actual'],
+              ),
+        },
         menu: {
           for (final d in m['dishes'] ?? []) d['recipe_id']: await resolve(d),
         },
@@ -182,23 +320,35 @@ class MockTable implements TableStore {
             for (final i in items.where(
               (x) => x['meal_id'] == key && x['stage'] == stage,
             ))
-              Need(
-                id: i['id'],
-                version: i['version'],
-                demand: i['demand_id'],
-                amount: i['amount_scaled'] ?? 0,
-                ingredient: i['ingredient_text'],
-                unit: i['unit_id'] ?? '',
-                confirmed: stage == 'confirmed',
-                unknown: i['has_unknown'],
-                buyer: i['buyer_id'],
-                name: i['buyer_name'],
-                operation: i['operation_id'],
-                review: i['review_needed'],
-              ),
+              need(i),
         ],
       );
     }
+    schedule = Schedule(DateTime.utc(2026, 12, 17, 11, 30));
+    for (final u in Member.values) {
+      final info = members.firstWhere((m) => m['id'] == u.name);
+      roles[u] = (info['roles'] as List).cast<String>().toSet();
+      _versions[u] = info['version'];
+    }
+    duties = {
+      for (final d in work)
+        (Member.values.byName(d['member_id']), d['role_key'] as String): (
+          busy: d['busy'] as bool,
+          temporary: d['temporary'] as bool,
+          version: d['version'] as int,
+        ),
+    };
+    inbox = [
+      for (final msg in messages.reversed)
+        Notice(
+          msg['id'],
+          msg['title'],
+          msg['body'],
+          mealId: msg['target']?['meal_id'],
+          read: msg['read_at'] != null,
+        ),
+    ];
+    custom = items.where((i) => i['kind'] == 'custom').map(need).toList();
     labels = cats;
     recipes = all;
     return result;
@@ -255,8 +405,16 @@ class MockTable implements TableStore {
             'recipe_ids': votes.keys.toList(),
           },
         );
-      case TableAction.buy || TableAction.undo || TableAction.review:
+      case TableAction.missing ||
+          TableAction.available ||
+          TableAction.buy ||
+          TableAction.undo ||
+          TableAction.review:
         if (need == null) throw const TableError('找不到该采购需求');
+        final correction =
+            need.actor != null &&
+            need.actor != user.name &&
+            action != TableAction.review;
         await _send(
           user,
           'items/${need.id}/purchases',
@@ -264,7 +422,12 @@ class MockTable implements TableStore {
           body: {
             'expected_version': need.version,
             'demand_id': need.demand,
-            'action': action.name,
+            'action': correction ? 'correct' : action.name,
+            if (correction) ...{
+              'corrects_id': need.operation,
+              'confirmed': true,
+              'next_status': action == TableAction.buy ? 'bought' : action.name,
+            },
             if (action == TableAction.undo) 'corrects_id': need.operation,
           },
         );

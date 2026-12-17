@@ -1,3 +1,5 @@
+import 'family_controls.dart';
+
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
@@ -7,13 +9,16 @@ import '../features/ordering/contract/selection.dart';
 import 'meal_pages.dart';
 
 class Home extends StatefulWidget {
-  const Home({super.key});
+  const Home({super.key, required this.clock});
+  final DateTime Function() clock;
   @override
   State<Home> createState() => _HomeState();
 }
 
 class _HomeState extends State<Home> {
-  final session = PreviewSession();
+  late final session = PreviewSession(clock: widget.clock);
+  Timer? rotation;
+  late final AppLifecycleListener lifecycle;
   Timer? timer;
   OverlayEntry? notice;
   void clearNotice() {
@@ -32,12 +37,17 @@ class _HomeState extends State<Home> {
     Icons.person_outline,
   ];
 
-  Future<void> navigate(Destination page, [Meal? meal]) async {
+  Future<void> navigate(
+    Destination page, [
+    Meal? meal,
+    Booking? booking,
+  ]) async {
     if (prompting) return;
     clearNotice();
     final to = (page: page, meal: meal);
     ExitDecision? decision;
-    if (session.requiresDecision(to)) {
+    if (session.requiresDecision(to) ||
+        booking != null && session.page == Destination.order && session.dirty) {
       prompting = true;
       try {
         decision = await showDialog<ExitDecision>(
@@ -70,18 +80,35 @@ class _HomeState extends State<Home> {
         return;
       }
     }
-    session.visit(to, decision: decision);
+    if (booking != null) {
+      final target = await session.book(
+        booking.date,
+        booking.slot,
+        booking.activity,
+      );
+      if (!mounted || target == null) return;
+      session.visit((page: page, meal: target), decision: decision);
+    } else {
+      session.visit(to, decision: decision);
+    }
   }
 
   @override
   void initState() {
     super.initState();
     session.refresh();
+    rotation = Timer.periodic(
+      const Duration(seconds: 15),
+      (_) => session.rotate(),
+    );
+    lifecycle = AppLifecycleListener(onResume: session.rotate);
   }
 
   @override
   void dispose() {
     clearNotice();
+    rotation?.cancel();
+    lifecycle.dispose();
     session.dispose();
     super.dispose();
   }
@@ -109,6 +136,12 @@ class _HomeState extends State<Home> {
 
   Future<void> perform(Meal meal, TableAction action, {Need? item}) async {
     final row = session.rows[meal]!;
+    if (item?.actor != null &&
+        item!.actor != session.user.name &&
+        action != TableAction.review &&
+        !await confirm('更正家人的采购记录？', '将修改「${item.ingredient}」的状态，原操作会保留记录。')) {
+      return;
+    }
     if (action == TableAction.serve &&
         row.impact &&
         !await confirm('确认开饭？', '本餐可能跨日期、有待确认菜或将结束上一顿普通餐。只采用已确认菜单。')) {
@@ -181,7 +214,42 @@ class _HomeState extends State<Home> {
           appBar: AppBar(
             title: Text(page.label),
             actions: [
-              if (!large) Text(session.connected ? '模拟服务' : '本地预览'),
+              if (!large) Text(session.connected ? '模拟' : '本地'),
+              if (session.rows.isNotEmpty)
+                IconButton(
+                  tooltip: '消息中心',
+                  onPressed: session.busy
+                      ? null
+                      : () async {
+                          final message = await messages(context, session);
+                          if (message == null || !mounted) return;
+                          final ok = await session.change(
+                            (h) => h.markRead(session.user, message),
+                          );
+                          if (!mounted || !ok) return;
+                          final m = session.rows.keys
+                              .where((m) => m.name == message.mealId)
+                              .firstOrNull;
+                          if (m == null) {
+                            navigate(Destination.purchase);
+                          } else if (session.rows[m]!.closed) {
+                            navigate(Destination.order, m);
+                          } else {
+                            navigate(Destination.hall, m);
+                          }
+                        },
+                  icon: Badge(
+                    isLabelVisible: session.house.inbox.any((m) => !m.read),
+                    label: Text(
+                      session.house.inbox
+                          .where((m) => !m.read)
+                          .length
+                          .toString(),
+                    ),
+                    child: const Icon(Icons.notifications_none),
+                  ),
+                ),
+
               IconButton(
                 onPressed: session.busy ? null : session.refresh,
                 icon: const Icon(Icons.refresh),

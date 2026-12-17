@@ -10,7 +10,8 @@ void verify(bool result, String message) {
 }
 
 Future<void> exercise(TableStore store) async {
-  const m = Meal.lunch;
+  final m = (await store.load(Member.chef)).keys
+      .firstWhere((m) => m.slot == Slot.lunch);
   Future<TableState> read(Member who) async => (await store.load(who))[m]!;
 
   const chef = Member.chef, guest = Member.guest;
@@ -121,7 +122,9 @@ Future<void> exercise(TableStore store) async {
   stdout.writeln('${store.runtimeType} 多菜谱、推荐、采购、开饭通过');
 }
 
-Future<void> ideaOnly(TableStore store, {Meal m = Meal.lunch}) async {
+Future<void> ideaOnly(TableStore store, {Slot slot = Slot.lunch}) async {
+  final m = (await store.load(Member.chef)).keys
+      .firstWhere((m) => m.slot == slot && !m.special);
   await store.write(
     Member.guest,
     m,
@@ -142,9 +145,116 @@ Future<void> ideaOnly(TableStore store, {Meal m = Meal.lunch}) async {
   );
 }
 
+Future<void> family(TableStore store) async {
+  const u = Member.guest, c = Member.chef;
+  await store.load(u);
+  final today = store.schedule.today;
+  final m = await store.reserve(u, today, Slot.lunch, '聚餐');
+  Future<TableState> read(Member who) async => (await store.load(who))[m]!;
+  final initial = await read(u);
+  verify(m.special && initial.planned[u] == Attendance.home, '默认在家');
+  await store.setRoles(u, {'buyer'});
+  await read(u);
+  await store.setDuty(u, 'buyer', true);
+  await read(u);
+  await store.setDuty(u, 'chef', false);
+  verify(
+    (await read(u)).enabled.contains('confirmMenu') &&
+        store.duties[(u, 'buyer')]!.busy,
+    '今日值班',
+  );
+  final rice = store.recipes.firstWhere((r) => r.id == 'rice');
+  await store.write(
+    u,
+    m,
+    await read(u),
+    TableAction.submitVotes,
+    votes: {'rice': Serving(rice, 2)},
+  );
+  await store.register(u, m, await read(u), Attendance.pending);
+  verify((await read(u)).mine(u).isEmpty, '待确定撤票');
+  await store.register(u, m, await read(u), Attendance.home);
+  await store.write(
+    u,
+    m,
+    await read(u),
+    TableAction.submitVotes,
+    votes: {'rice': Serving(rice, 2)},
+  );
+  await store.write(c, m, await read(c), TableAction.confirmMenu);
+  await read(u);
+  final notice = store.inbox.firstWhere((n) => n.mealId == m.name);
+  await store.markRead(u, notice);
+  await read(u);
+  verify(store.inbox.any((n) => n.id == notice.id && n.read), '消息已读');
+  await store.request(u, (
+    title: '酱油',
+    amount: 500000,
+    unit: 'ml',
+    due: today,
+    note: '低盐',
+  ));
+  for (final a in [
+    TableAction.missing,
+    TableAction.available,
+    TableAction.undo,
+    TableAction.buy,
+  ]) {
+    final seen = await read(u);
+    await store.write(u, m, seen, a, item: store.custom.single);
+  }
+  await read(u);
+  verify(store.custom.single.buyer == u.name, '自定义采购');
+  await store.write(u, m, await read(u), TableAction.serve);
+  await store.register(u, m, await read(u), Attendance.away);
+  final served = await read(u);
+  verify(
+    served.total('rice') == 2 &&
+        served.actual[u] == Attendance.away &&
+        served.planned[u] == Attendance.home,
+    '开饭后锁定',
+  );
+  await store.write(u, m, served, TableAction.endMeal);
+  verify((await read(u)).closed, '手动结束');
+  stdout.writeln('${store.runtimeType} 分工、登记、活动、消息、自定义采购通过');
+}
+
+Future<void> rotation() async {
+  var now = DateTime.utc(2026, 12, 17, 11, 59);
+  final h = LocalTable(clock: () => now);
+  const u = Member.guest;
+  final morning = h.schedule.pair.first;
+  final event = await h.reserve(u, h.schedule.today, Slot.breakfast, '聚会');
+  final future = await h.reserve(u, '2026-12-20', Slot.lunch, '');
+  await h.setDuty(u, 'chef', true);
+  now = DateTime.utc(2026, 12, 17, 12);
+  final rows = await h.load(u);
+  verify(
+    rows[morning]!.phase == Phase.expired &&
+        h.schedule.pair.first.slot == Slot.lunch &&
+        h.schedule.pair.last.slot == Slot.dinner,
+    '中午轮换',
+  );
+  now = DateTime.utc(2026, 12, 17, 18);
+  await h.load(u);
+  verify(h.schedule.pair.last.date == '2026-12-18', '晚上轮换');
+  now = DateTime.utc(2026, 12, 18);
+  final tomorrow = await h.load(u);
+  verify(
+    !h.assigned(u, 'chef') &&
+        !tomorrow[event]!.closed &&
+        !tomorrow[future]!.closed &&
+        h.schedule.pair.first.slot == Slot.breakfast,
+    '跨日',
+  );
+}
+
 Future<void> main() async {
-  await ideaOnly(LocalTable());
-  await exercise(LocalTable());
+  await rotation();
+  await family(LocalTable(clock: () => DateTime.utc(2026, 12, 17, 10)));
+
+  await ideaOnly(LocalTable(clock: () => DateTime.utc(2026, 12, 17, 10)));
+  await exercise(LocalTable(clock: () => DateTime.utc(2026, 12, 17, 10)));
   final node = await Process.start('node', [
     '--input-type=module',
     '-e',
@@ -166,7 +276,8 @@ Future<void> main() async {
     final client = MockTable(port: int.parse(port));
     try {
       await exercise(client);
-      await ideaOnly(client, m: Meal.dinner);
+      await ideaOnly(client, slot: Slot.dinner);
+      await family(client);
     } finally {
       client.close();
     }
