@@ -2,11 +2,11 @@ import 'package:material_ui/material_ui.dart';
 
 import '../features/ordering/contract/selection.dart';
 import '../features/ordering/application/session.dart';
-import '../features/ordering/presentation/order_card.dart';
+import '../features/ordering/presentation/ordering.dart';
 import '../features/ordering/presentation/table_card.dart';
 
 typedef Navigate = void Function(Destination page, [Meal? meal]);
-typedef Perform = void Function(Meal meal, TableAction action);
+typedef Perform = void Function(Meal meal, TableAction action, {Need? item});
 
 class MealPages extends StatelessWidget {
   const MealPages({
@@ -38,16 +38,19 @@ class MealPages extends StatelessWidget {
     );
     Widget link(String label, Destination to, Meal target) =>
         TextButton(onPressed: () => navigate(to, target), child: Text(label));
-    Widget act(String label, Meal target, TableAction action) => FilledButton(
-      onPressed: () => perform(target, action),
-      child: Text(label),
-    );
+    Widget act(String label, Meal target, TableAction action, {Need? item}) =>
+        FilledButton(
+          onPressed: () => perform(target, action, item: item),
+          child: Text(label),
+        );
     if (page == Destination.hall) {
       final entries =
           session.rows.entries
               .where(
                 (e) =>
-                    e.value.phase == Phase.serving || e.value.votes.isNotEmpty,
+                    e.value.phase == Phase.serving ||
+                    e.value.dishes.isNotEmpty ||
+                    e.value.idea.isNotEmpty,
               )
               .toList()
             ..sort(
@@ -166,57 +169,22 @@ class MealPages extends StatelessWidget {
       );
       if (page == Destination.order) {
         if (row.enabled.contains('submitVotes')) {
+          return Ordering(
+            session,
+            children.first,
+            (action) => perform(meal, action),
+            key: ValueKey((session.user, meal)),
+          );
+        } else {
           children.addAll([
-            title('主食'),
-            OrderCard(
-              value: session.selection,
-              adjust: session.adjust,
-              add: session.add,
-              remove: session.remove,
+            title('本餐已停止点餐'),
+            TableCard(
+              label: session.label(meal),
+              row: row,
+              footer: link('查看厨房', Destination.kitchen, meal),
             ),
           ]);
-          if (session.selected != null) {
-            children.add(
-              TextFormField(
-                key: ValueKey((meal, session.user)),
-                initialValue: session.selected!.note,
-                onChanged: session.note,
-                maxLines: 2,
-                minLines: 1,
-                decoration: const InputDecoration(
-                  prefixIcon: Icon(Icons.edit_note),
-                  hintText: '给大厨留言',
-                  filled: true,
-                ),
-              ),
-            );
-          }
-          if (session.conflict) {
-            children.add(
-              TextButton(
-                onPressed: session.discard,
-                child: const Text('订单已更新，丢弃草稿并读取最新选择'),
-              ),
-            );
-          }
-          if (session.dirty && !session.conflict) {
-            footer = act(
-              session.selected == null ? '提交撤票' : '提交点餐',
-              meal,
-              TableAction.submitVotes,
-            );
-          }
-        } else {
-          children.add(title('本餐已停止点餐'));
         }
-        children.addAll([
-          title('家人已点'),
-          TableCard(
-            label: session.label(meal),
-            row: row,
-            footer: link('查看厨房', Destination.kitchen, meal),
-          ),
-        ]);
       } else if (page == Destination.kitchen) {
         children.add(title('掌勺看板'));
         if (!chef) {
@@ -239,7 +207,7 @@ class MealPages extends StatelessWidget {
           );
           if (row.enabled.contains('confirmMenu') &&
               row.phase == Phase.open &&
-              row.votes.isNotEmpty) {
+              (row.dishes.isNotEmpty || row.idea.isNotEmpty)) {
             footer = act('确认菜单', meal, TableAction.confirmMenu);
           }
           if (row.enabled.contains('serve')) {
@@ -250,6 +218,7 @@ class MealPages extends StatelessWidget {
                   onPressed: () => perform(meal, TableAction.cancelMenu),
                   child: const Text('取消确认'),
                 ),
+                if (row.hasPending) act('更新菜单', meal, TableAction.confirmMenu),
                 act('开饭', meal, TableAction.serve),
               ],
             );
@@ -259,12 +228,11 @@ class MealPages extends StatelessWidget {
           }
         }
       } else {
-        final need = row.need;
         children.addAll([
           title('采购清单'),
           Text('${session.label(meal)} · ${row.phase.label}'),
         ]);
-        if (need == null) {
+        if (row.needs.isEmpty) {
           children.add(
             const Card(
               child: ListTile(
@@ -273,9 +241,10 @@ class MealPages extends StatelessWidget {
               ),
             ),
           );
-        } else {
+        }
+        for (final need in row.needs) {
           final bought = need.buyer != null;
-          final confirmed = row.phase == Phase.confirmed;
+          final confirmed = need.confirmed && row.phase == Phase.confirmed;
           children.add(
             Card(
               color: confirmed
@@ -286,9 +255,9 @@ class MealPages extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Text(confirmed ? '已确认 · 每份 75 g' : '待确认 · 暂不购买'),
+                    Text(confirmed ? '已确认 · 参考用量' : '待确认 · 暂不购买'),
                     Text(
-                      '大米  ${need.quantity} g',
+                      '${need.ingredient}  ${need.quantity}',
                       style: Theme.of(context).textTheme.titleLarge?.copyWith(
                         decoration: bought ? TextDecoration.lineThrough : null,
                         color: bought ? Colors.grey.shade700 : null,
@@ -297,12 +266,13 @@ class MealPages extends StatelessWidget {
                     if (bought) Text('${need.name} 已买'),
                     if (need.review) const Text('用量已变，请核对已买数量'),
                     if (confirmed && need.review)
-                      act('已核对', meal, TableAction.review)
+                      act('已核对', meal, TableAction.review, item: need)
                     else if (confirmed && !bought)
-                      act('标为已买', meal, TableAction.buy)
+                      act('标为已买', meal, TableAction.buy, item: need)
                     else if (confirmed && need.buyer == session.user.name)
                       TextButton(
-                        onPressed: () => perform(meal, TableAction.undo),
+                        onPressed: () =>
+                            perform(meal, TableAction.undo, item: need),
                         child: const Text('撤销已买'),
                       ),
                   ],

@@ -4,7 +4,7 @@ import '../../../data/local_table.dart';
 import '../../../data/mock_table.dart';
 import '../contract/selection.dart';
 
-typedef _Draft = ({int version, Serving? vote});
+typedef _Draft = ({int version, Basket votes});
 
 class PreviewSession extends ChangeNotifier {
   Destination _page = Destination.hall;
@@ -21,20 +21,20 @@ class PreviewSession extends ChangeNotifier {
     Destination.kitchen: Meal.dinner,
     Destination.purchase: Meal.dinner,
   };
-  final _amounts = <(Member, Meal), int>{};
+  final _amounts = <(Member, Meal, String), int>{};
   final _drafts = <(Member, Meal), _Draft>{};
   Map<Meal, TableState> _rows = {};
   Map<Meal, TableState> get rows => Map.unmodifiable(_rows);
   Meal? get meal => _meals[page];
   String label(Meal m) => m.caption(connected);
   (Member, Meal) get _key => (user, _meals[Destination.order]!);
-  Serving? get selected => _drafts.containsKey(_key)
-      ? _drafts[_key]!.vote
-      : _rows[_key.$2]?.votes[user];
-  Selection get selection => Selection(
-    halves: _amounts[_key] ?? selected?.halves ?? 2,
-    added: selected?.halves,
-  );
+
+  List<Recipe> get recipes => _store.recipes;
+  List<String> get categories => _store.categories;
+  Basket get selected =>
+      _drafts[_key]?.votes ?? _rows[_key.$2]?.mine(user) ?? const {};
+  int halves(Recipe r) =>
+      _amounts[(user, _key.$2, r.id)] ?? selected[r.id]?.halves ?? 2;
   bool get dirty => _drafts.containsKey(_key);
   bool get conflict =>
       dirty && _drafts[_key]!.version != _rows[_key.$2]?.ownVersion;
@@ -44,7 +44,7 @@ class PreviewSession extends ChangeNotifier {
       (to.page != page || to.meal != null && to.meal != meal);
   void discard() {
     _drafts.remove(_key);
-    _amounts.remove(_key);
+    _amounts.removeWhere((k, _) => k.$1 == user && k.$2 == _key.$2);
     _changed();
   }
 
@@ -59,32 +59,40 @@ class PreviewSession extends ChangeNotifier {
     _changed();
   }
 
-  void adjust(int delta) {
-    final next = selection.halves + delta;
-    if (page == Destination.order && next > 0) {
-      _amounts[_key] = next;
+  void adjust(Recipe r, int delta) {
+    final next = halves(r) + delta;
+    if (next > 0 && r.individual) {
+      _amounts[(user, _key.$2, r.id)] = next;
       _changed();
     }
   }
 
-  void _edit(Serving? value) {
+  void _edit(Basket value) {
     if (busy || conflict || page != Destination.order) return;
     final row = _rows[meal]!;
     if (!row.enabled.contains('submitVotes')) return;
-    if (value == row.votes[user]) {
+    if (mapEquals(value, row.mine(user))) {
       _drafts.remove(_key);
     } else {
-      _drafts[_key] = (version: row.ownVersion, vote: value);
+      _drafts[_key] = (version: row.ownVersion, votes: value);
     }
     _changed();
   }
 
-  void add() => _edit(Serving(selection.halves, selected?.note ?? ''));
-  void note(String text) {
-    if (selected != null) _edit(Serving(selected!.halves, text.trim()));
+  void add(Recipe r) => _edit({
+    ...selected,
+    r.id: Serving(r, r.individual ? halves(r) : 2, selected[r.id]?.note ?? ''),
+  });
+  void note(String id, String text) {
+    final v = selected[id]!;
+    _edit({...selected, id: Serving(v.recipe, v.halves, text.trim())});
   }
 
-  void remove() => _edit(null);
+  void remove(String id) => _edit({...selected}..remove(id));
+  Future<bool> publish(Recipe r) => _run(() async {
+    await _store.publish(user, r);
+    _rows = await _store.load(user);
+  });
   void _changed() {
     if (!_disposed) notifyListeners();
   }
@@ -138,15 +146,28 @@ class PreviewSession extends ChangeNotifier {
       rethrow;
     }
   });
-  Future<bool> perform(Meal target, TableAction action) => _run(() async {
+  Future<bool> perform(
+    Meal target,
+    TableAction action, {
+    Need? item,
+    String idea = "",
+  }) => _run(() async {
     if (action == TableAction.submitVotes &&
         (target != meal || !dirty || conflict)) {
       throw const TableError('请核对本餐草稿');
     }
-    await _store.write(user, target, _rows[target]!, action, selected);
+    await _store.write(
+      user,
+      target,
+      _rows[target]!,
+      action,
+      votes: selected,
+      item: item,
+      idea: idea,
+    );
     if (action == TableAction.submitVotes) {
       _drafts.remove(_key);
-      _amounts.remove(_key);
+      _amounts.removeWhere((k, _) => k.$1 == user && k.$2 == _key.$2);
     }
     _rows = await _store.load(user);
   });

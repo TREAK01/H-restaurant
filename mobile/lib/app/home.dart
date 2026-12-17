@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../features/ordering/application/session.dart';
@@ -12,6 +14,15 @@ class Home extends StatefulWidget {
 
 class _HomeState extends State<Home> {
   final session = PreviewSession();
+  Timer? timer;
+  OverlayEntry? notice;
+  void clearNotice() {
+    timer?.cancel();
+    notice?.remove();
+    notice?.dispose();
+    notice = null;
+  }
+
   bool prompting = false;
   static const icons = [
     Icons.home_outlined,
@@ -23,6 +34,7 @@ class _HomeState extends State<Home> {
 
   Future<void> navigate(Destination page, [Meal? meal]) async {
     if (prompting) return;
+    clearNotice();
     final to = (page: page, meal: meal);
     ExitDecision? decision;
     if (session.requiresDecision(to)) {
@@ -69,6 +81,7 @@ class _HomeState extends State<Home> {
 
   @override
   void dispose() {
+    clearNotice();
     session.dispose();
     super.dispose();
   }
@@ -94,7 +107,7 @@ class _HomeState extends State<Home> {
         false;
   }
 
-  Future<void> perform(Meal meal, TableAction action) async {
+  Future<void> perform(Meal meal, TableAction action, {Need? item}) async {
     final row = session.rows[meal]!;
     if (action == TableAction.serve &&
         row.impact &&
@@ -106,20 +119,41 @@ class _HomeState extends State<Home> {
       return;
     }
     if (!mounted) return;
-    final success = await session.perform(meal, action);
+    final success = await session.perform(meal, action, item: item);
     if (!mounted || !success) return;
-    final messenger = ScaffoldMessenger.of(context)..clearSnackBars();
-    messenger.showSnackBar(
-      SnackBar(
-        duration: const Duration(seconds: 2),
-        content: Text(switch (action) {
-          TableAction.submitVotes => '已提交 · ${session.label(meal)}',
-          TableAction.confirmMenu => '菜单已确认，采购清单已更新',
-          TableAction.buy => '已记录购买人：${session.user.label}',
-          _ => '本餐信息已更新',
-        }),
+    clearNotice();
+    final message = switch (action) {
+      TableAction.submitVotes => '已提交 · ${session.label(meal)}',
+      TableAction.confirmMenu => '菜单已确认，采购清单已更新',
+      TableAction.recommend => '已将我点的菜设为推荐，点餐需单独提交',
+      TableAction.buy => '已记录购买人：${session.user.label}',
+      _ => '本餐信息已更新',
+    };
+    notice = OverlayEntry(
+      builder: (_) => Positioned(
+        left: 16,
+        right: 16,
+        top: MediaQuery.paddingOf(context).top + 58,
+        child: IgnorePointer(
+          child: Material(
+            color: Theme.of(context).colorScheme.inverseSurface,
+            borderRadius: BorderRadius.circular(18),
+            child: Padding(
+              padding: const EdgeInsets.all(10),
+              child: Text(
+                message,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: Theme.of(context).colorScheme.onInverseSurface,
+                ),
+              ),
+            ),
+          ),
+        ),
       ),
     );
+    Overlay.of(context).insert(notice!);
+    timer = Timer(const Duration(seconds: 2), clearNotice);
   }
 
   Future<void> source() async {

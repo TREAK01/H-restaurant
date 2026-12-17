@@ -12,90 +12,138 @@ void verify(bool result, String message) {
 Future<void> exercise(TableStore store) async {
   const m = Meal.lunch;
   Future<TableState> read(Member who) async => (await store.load(who))[m]!;
-  final initial = await read(Member.chef);
-  final guest = await read(Member.guest);
-  await store.write(
-    Member.chef,
-    m,
-    initial,
-    TableAction.submitVotes,
-    const Serving(2, '少盐'),
-  );
-  await store.write(
-    Member.guest,
-    m,
+
+  const chef = Member.chef, guest = Member.guest;
+  final initial = await read(chef);
+  final rice = store.recipes.firstWhere((r) => r.id == 'rice');
+  await store.publish(
     guest,
-    TableAction.submitVotes,
-    const Serving(3),
+    const Recipe('', '', '测试菜', '主食', [
+      Part('测试食材', 100, unit: 'kg'),
+      Part('盐', 1000, seasoning: true),
+    ], version: 0),
   );
-  final row = await read(Member.chef);
-  verify(row.halves == 5 && row.votes[Member.chef]?.note == '少盐', '份数或备注错误');
-  verify(!(await read(Member.guest)).enabled.contains('confirmMenu'), '越权');
+  await read(guest);
+  final dish = store.recipes.singleWhere((r) => r.matches('测试食材'));
+  final basket = {'rice': Serving(rice, 2, '软一点'), dish.id: Serving(dish, 2)};
+  await store.write(chef, m, initial, TableAction.recommend, votes: basket);
+  final after = await read(chef);
+  verify(after.dishes.isEmpty && after.recommended.length == 2, '推荐意外点菜');
+  await store.write(chef, m, after, TableAction.submitVotes, votes: basket);
   try {
-    await store.write(Member.chef, m, initial, TableAction.confirmMenu, null);
-    throw StateError('旧版确认未被拒绝');
-  } on TableError {
-    /* expected */
+    await store.write(chef, m, after, TableAction.submitVotes);
+    throw StateError('未拒绝过期订单');
+  } on TableError catch (_) {}
+
+  await store.publish(
+    chef,
+    Recipe(
+      dish.id,
+      dish.revision,
+      '测试菜',
+      '主食',
+      dish.parts,
+      version: dish.version,
+    ),
+  );
+  final updated = await read(chef);
+  try {
+    await store.write(chef, m, updated, TableAction.confirmMenu);
+    throw StateError('过期菜谱不应确认');
+  } on TableError catch (e) {
+    verify(e.message.contains('已修订'), '缺少修订提示');
   }
-  await store.write(Member.chef, m, row, TableAction.confirmMenu, null);
-  final confirmed = await read(Member.guest);
-  verify(confirmed.need?.gramsScaled == 187500, '应为 187.5 g');
-  await store.write(Member.guest, m, confirmed, TableAction.buy, null);
-  final bought = await read(Member.chef);
-  verify(bought.need?.name == '阿远', '购买人未记录');
+  final active = store.recipes.singleWhere((r) => r.id == dish.id);
   await store.write(
-    Member.chef,
+    chef,
     m,
-    bought,
+    updated,
     TableAction.submitVotes,
-    const Serving(3),
+    votes: {...basket, dish.id: Serving(active, 2)},
   );
-  final changed = await read(Member.guest);
+  Future<void> order(int halves) async => store.write(
+    guest,
+    m,
+    await read(guest),
+    TableAction.submitVotes,
+    votes: {'rice': Serving(rice, halves)},
+  );
+  await order(3);
+  final row = await read(chef);
   verify(
-    changed.need!.review &&
-        changed.need!.buyer == 'guest' &&
-        changed.need!.gramsScaled == 225000,
-    '采购复核丢失',
+    row.votesFor('rice').length == 2 &&
+        row.mine(chef)['rice']!.note == '软一点' &&
+        row.needs.length == 2,
+    '多人点餐',
   );
-  await store.write(Member.guest, m, changed, TableAction.review, null);
-  final checked = await read(Member.guest);
-  await store.write(Member.guest, m, checked, TableAction.undo, null);
-  verify((await read(Member.chef)).need!.buyer == null, '撤销失败');
-  await store.write(
-    Member.chef,
-    m,
-    await read(Member.chef),
+  await store.write(chef, m, row, TableAction.confirmMenu);
+  final fixed = await read(guest);
+  verify(
+    fixed.needs.singleWhere((n) => n.ingredient == '测试食材').amount == 200000,
+    '共享用量',
+  );
+  await store.publish(
+    chef,
+    Recipe(
+      dish.id,
+      active.revision,
+      '新版',
+      '主食',
+      dish.parts,
+      version: active.version,
+    ),
+  );
+  verify((await read(chef)).menu[dish.id]?.title == '测试菜', '确认快照');
+  Need need(TableState row) =>
+      row.needs.singleWhere((n) => n.ingredient == '大米');
+  verify(need(fixed).amount == 187500, '按份合并');
+  Future<void> purchase(TableAction a) async {
+    final row = await read(guest);
+    await store.write(guest, m, row, a, item: need(row));
+  }
+
+  await purchase(TableAction.buy);
+  await order(4);
+  verify(need(await read(chef)).review, '待复核');
+  await purchase(TableAction.review);
+  await purchase(TableAction.undo);
+  verify(need(await read(chef)).buyer == null, '撤销');
+  for (final a in [
     TableAction.serve,
-    null,
-  );
-  verify((await read(Member.chef)).phase == Phase.serving, '开饭失败');
-  await store.write(
-    Member.chef,
-    m,
-    await read(Member.chef),
     TableAction.cancelService,
-    null,
-  );
-  verify((await read(Member.chef)).phase == Phase.confirmed, '取消开饭失败');
-  await store.write(
-    Member.chef,
-    m,
-    await read(Member.chef),
     TableAction.serve,
-    null,
-  );
+    TableAction.endMeal,
+  ]) {
+    final user = a == TableAction.endMeal ? guest : chef;
+    await store.write(user, m, await read(user), a);
+  }
+  verify((await read(chef)).phase == Phase.ended, '结束');
+  stdout.writeln('${store.runtimeType} 多菜谱、推荐、采购、开饭通过');
+}
+
+Future<void> ideaOnly(TableStore store, {Meal m = Meal.lunch}) async {
   await store.write(
     Member.guest,
     m,
-    await read(Member.guest),
-    TableAction.endMeal,
-    null,
+    (await store.load(Member.guest))[m]!,
+    TableAction.editIdea,
+    idea: '烤年糕',
   );
-  verify((await read(Member.chef)).phase == Phase.ended, '结束失败');
-  stdout.writeln('${store.runtimeType} 2.5 份 → 187.5 g → 复核 → 撤销 → 开饭与结束通过');
+  await store.write(
+    Member.chef,
+    m,
+    (await store.load(Member.chef))[m]!,
+    TableAction.confirmMenu,
+  );
+  final row = (await store.load(Member.guest))[m]!;
+  verify(
+    row.phase == Phase.confirmed && row.idea == '烤年糕' && row.needs.isEmpty,
+    '随心菜',
+  );
 }
 
 Future<void> main() async {
+  await ideaOnly(LocalTable());
   await exercise(LocalTable());
   final node = await Process.start('node', [
     '--input-type=module',
@@ -118,6 +166,7 @@ Future<void> main() async {
     final client = MockTable(port: int.parse(port));
     try {
       await exercise(client);
+      await ideaOnly(client, m: Meal.dinner);
     } finally {
       client.close();
     }
