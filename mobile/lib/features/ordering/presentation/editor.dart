@@ -164,10 +164,7 @@ class _EditorState extends State<Editor> {
                                 value: p.unit,
                                 items: [
                                   for (final u in {
-                                    'g',
-                                    'kg',
-                                    'ml',
-                                    'l',
+                                    ...widget.session.house.units,
                                     p.unit,
                                   })
                                     DropdownMenuItem(value: u, child: Text(u)),

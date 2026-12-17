@@ -57,6 +57,7 @@ class Need {
 
 class TableState {
   const TableState({
+    this.names = const {},
     this.planned = const {},
     this.actual = const {},
     this.phase = Phase.open,
@@ -75,6 +76,7 @@ class TableState {
   Attendance attendance(Member u) => phase == Phase.serving
       ? actual[u] ?? planned[u] ?? Attendance.home
       : planned[u] ?? Attendance.home;
+  final Map<Member, String> names;
   final Phase phase;
   final int version, ownVersion;
   final Map<Member, Basket> orders;
@@ -100,7 +102,9 @@ class TableState {
       for (final vote in entry.value.values) {
         final r = vote.recipe;
         if (current[r.id]?.revision != r.revision) {
-          throw TableError('${r.title}已修订，请${entry.key.label}在点餐页更新这道菜并重新提交。');
+          throw TableError(
+            '${r.title}已修订，请${names[entry.key] ?? entry.key.label}在点餐页更新这道菜并重新提交。',
+          );
         }
       }
     }
@@ -129,7 +133,7 @@ enum TableAction {
 
 abstract class TableStore extends Household {
   List<Recipe> get recipes;
-  List<String> get categories;
+
   Future<void> publish(Member user, Recipe recipe);
   Future<Map<Meal, TableState>> load(Member user);
   Future<void> write(

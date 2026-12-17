@@ -1,3 +1,5 @@
+import 'personal.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../features/ordering/contract/selection.dart';
@@ -15,12 +17,19 @@ Future<DateTime?> pickDay(BuildContext c, DateTime today, DateTime selected) =>
       confirmText: '确定',
     );
 
-typedef Booking = ({String date, Slot slot, String activity, String? id});
+typedef Booking = ({
+  String date,
+  Slot slot,
+  String activity,
+  String? id,
+  DateTime? cutoff,
+});
 Future<Booking?> chooseMeal(BuildContext context, PreviewSession s) async {
   final today = DateTime.parse(s.schedule.today);
   var day = DateTime.parse(s.next?.date ?? s.schedule.today),
       slot = s.next?.slot ?? Slot.lunch;
   var special = false;
+  TimeOfDay? end;
   String name = '', error = '';
   return showDialog<Booking>(
     context: context,
@@ -39,6 +48,7 @@ Future<Booking?> chooseMeal(BuildContext context, PreviewSession s) async {
                   slot: m.slot,
                   activity: m.activity,
                   id: m.name,
+                  cutoff: m.cutoff,
                 )),
               ),
             OutlinedButton.icon(
@@ -51,7 +61,7 @@ Future<Booking?> chooseMeal(BuildContext context, PreviewSession s) async {
             ),
             Wrap(
               children: [
-                for (final t in Slot.values)
+                for (final t in s.house.slots)
                   ChoiceChip(
                     selected: slot == t,
                     label: Text(t.label),
@@ -70,13 +80,35 @@ Future<Booking?> chooseMeal(BuildContext context, PreviewSession s) async {
                   ),
               ],
             ),
+            if (slot.custom && !special)
+              TextButton(
+                onPressed: () async {
+                  final time = await showTimePicker(
+                    context: ctx,
+                    initialTime: end ?? const TimeOfDay(hour: 21, minute: 0),
+                    helpText: '用餐结束时间',
+                    cancelText: '取消',
+                    confirmText: '确定',
+                  );
+                  if (time != null && ctx.mounted) update(() => end = time);
+                },
+                child: Text(
+                  end == null ? '设置用餐结束时间' : '结束 ${end!.format(ctx)}',
+                ),
+              ),
             if (special)
               TextField(
                 onChanged: (v) => name = v,
                 decoration: const InputDecoration(labelText: '活动名称'),
                 maxLength: 32,
               ),
-            Text(special ? '独立保留，由家人手动结束。' : '按日常两餐轮换，已有餐次直接打开。'),
+            Text(
+              special
+                  ? '独立保留，由家人手动结束。'
+                  : slot.custom
+                  ? '到达用餐结束时间自动撤餐。'
+                  : '按日常两餐轮换，已有餐次直接打开。',
+            ),
             if (error.isNotEmpty)
               Text(
                 error,
@@ -100,12 +132,30 @@ Future<Booking?> chooseMeal(BuildContext context, PreviewSession s) async {
                   .where((m) => !m.special && m.date == date && m.slot == slot)
                   .firstOrNull;
               if (!special &&
+                  !slot.custom &&
                   existing == null &&
                   s.schedule.offset(s.schedule.daily(date, slot)) < -1) {
                 update(() => error = '此餐已经轮出，请改选餐次');
                 return;
               }
+              final cutoff = !special && slot.custom && end != null
+                  ? DateTime.utc(
+                      day.year,
+                      day.month,
+                      day.day,
+                      end!.hour,
+                      end!.minute,
+                    )
+                  : null;
+              if (existing == null &&
+                  !special &&
+                  slot.custom &&
+                  (cutoff == null || !cutoff.isAfter(s.schedule.now))) {
+                update(() => error = '请选择晚于现在的结束时间');
+                return;
+              }
               Navigator.pop(c, (
+                cutoff: cutoff,
                 date: date,
                 slot: slot,
                 activity: special ? name.trim() : '',
@@ -178,7 +228,7 @@ class AttendancePanel extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text('${serving ? "实际出席" : "就餐登记"} · ${home.length} 人在家吃'),
-        if (home.isNotEmpty) Text(home.map((u) => u.label).join('、')),
+        if (home.isNotEmpty) Text(home.map(s.house.name).join('、')),
         Wrap(
           children: [
             for (final a in Attendance.values)
@@ -217,9 +267,9 @@ class WorkPanel extends StatelessWidget {
                 crossAxisAlignment: WrapCrossAlignment.center,
                 spacing: 8,
                 children: [
-                  CircleAvatar(radius: 15, child: Text(u.label[1])),
+                  profileAvatar(s, u),
                   Text(
-                    '${u.label} · 今日${chef ? "掌勺" : "采购"} · ${h.duties[(u, role)]?.busy == true ? "忙碌" : "空闲"}',
+                    '${s.house.name(u)} · 今日${chef ? "掌勺" : "采购"} · ${h.duties[(u, role)]?.busy == true ? "忙碌" : "空闲"}',
                   ),
                 ],
               ),
@@ -268,13 +318,15 @@ Widget rolesPanel(PreviewSession s) => Wrap(
   ],
 );
 
-Widget historyPanel(PreviewSession s) {
+Widget historyPanel(BuildContext context, PreviewSession s) {
   final history = s.rows.entries.where((e) => e.value.closed).toList().reversed;
   return ExpansionTile(
+    key: const PageStorageKey('history'),
     title: Text('历史餐次 · ${history.length}'),
     children: [
       for (final e in history)
         ExpansionTile(
+          key: PageStorageKey(e.key.name),
           title: Text('${s.label(e.key)} · ${e.value.phase.label}'),
           children: [
             TableCard(
@@ -285,8 +337,9 @@ Widget historyPanel(PreviewSession s) {
                 children: [
                   for (final u in Member.values)
                     Text(
-                      '${u.label} · 计划${e.value.planned[u]?.label ?? "在家吃"} · 实际${e.value.actual[u]?.label ?? "未登记"}',
+                      '${s.house.name(u)} · 计划${e.value.planned[u]?.label ?? "在家吃"} · 实际${e.value.actual[u]?.label ?? "未登记"}',
                     ),
+                  photoStrip(context, s, e.key, history: true),
                   for (final n in e.value.needs)
                     Text('${n.ingredient} ${n.quantity} · ${n.name ?? "未购买"}'),
                   if (s.hasDraft(e.key))
@@ -308,7 +361,7 @@ Future<Notice?> messages(BuildContext context, PreviewSession s) =>
         padding: const EdgeInsets.all(14),
         children: [
           Text(
-            '消息中心 · ${s.user.label}',
+            '消息中心 · ${s.house.name(s.user)}',
             style: Theme.of(ctx).textTheme.titleLarge,
           ),
           if (s.house.inbox.isEmpty) const ListTile(title: Text('暂无消息')),
@@ -350,7 +403,7 @@ Future<Request?> newRequest(BuildContext context, PreviewSession s) {
             ),
             Wrap(
               children: [
-                for (final u in ['g', 'kg', 'ml', 'l'])
+                for (final u in s.house.units)
                   ChoiceChip(
                     selected: u == unit,
                     label: Text(u),

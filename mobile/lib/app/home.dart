@@ -1,3 +1,4 @@
+import '../data/archive.dart';
 import 'family_controls.dart';
 
 import 'dart:async';
@@ -9,14 +10,18 @@ import '../features/ordering/contract/selection.dart';
 import 'meal_pages.dart';
 
 class Home extends StatefulWidget {
-  const Home({super.key, required this.clock});
+  const Home({super.key, required this.clock, this.archive});
+  final Archive? archive;
   final DateTime Function() clock;
   @override
   State<Home> createState() => _HomeState();
 }
 
 class _HomeState extends State<Home> {
-  late final session = PreviewSession(clock: widget.clock);
+  late final session = PreviewSession(
+    clock: widget.clock,
+    archive: widget.archive,
+  );
   Timer? rotation;
   late final AppLifecycleListener lifecycle;
   Timer? timer;
@@ -85,6 +90,7 @@ class _HomeState extends State<Home> {
         booking.date,
         booking.slot,
         booking.activity,
+        cutoff: booking.cutoff,
       );
       if (!mounted || target == null) return;
       session.visit((page: page, meal: target), decision: decision);
@@ -117,6 +123,7 @@ class _HomeState extends State<Home> {
     return await showDialog<bool>(
           context: context,
           builder: (ctx) => AlertDialog(
+            scrollable: true,
             title: Text(title),
             content: Text(message),
             actions: [
@@ -136,6 +143,26 @@ class _HomeState extends State<Home> {
 
   Future<void> perform(Meal meal, TableAction action, {Need? item}) async {
     final row = session.rows[meal]!;
+    if (action == TableAction.submitVotes ||
+        action == TableAction.confirmMenu) {
+      final dishes = action == TableAction.submitVotes
+          ? session.selected.values.map((v) => v.recipe)
+          : row.dishes.values;
+      final conflicts = [
+        for (final r in dishes)
+          if (session.house.warning(r).isNotEmpty)
+            '${r.title} · ${session.house.warning(r)}',
+      ];
+      if (conflicts.isNotEmpty &&
+          !await confirm(
+            '家人忌口提醒',
+            '${conflicts.join("\n")}\n仅依据已填写的名称和配料匹配，请与家人核对。',
+          )) {
+        return;
+      }
+      if (!mounted) return;
+    }
+
     if (item?.actor != null &&
         item!.actor != session.user.name &&
         action != TableAction.review &&
@@ -159,7 +186,7 @@ class _HomeState extends State<Home> {
       TableAction.submitVotes => '已提交 · ${session.label(meal)}',
       TableAction.confirmMenu => '菜单已确认，采购清单已更新',
       TableAction.recommend => '已将我点的菜设为推荐，点餐需单独提交',
-      TableAction.buy => '已记录购买人：${session.user.label}',
+      TableAction.buy => '已记录购买人：${session.house.name(session.user)}',
       _ => '本餐信息已更新',
     };
     notice = OverlayEntry(
@@ -192,7 +219,7 @@ class _HomeState extends State<Home> {
   Future<void> source() async {
     if (await confirm(
           '切换预览数据？',
-          '切换成功后将清除本机预览和草稿。模拟服务需先启动，并将设备端口 8173 转发至电脑。',
+          '本地预览独立保留，离开模拟服务将清除联调草稿。模拟服务需先启动，并将设备端口 8173 转发至电脑。',
         ) &&
         mounted) {
       await session.switchSource();
@@ -230,7 +257,9 @@ class _HomeState extends State<Home> {
                           final m = session.rows.keys
                               .where((m) => m.name == message.mealId)
                               .firstOrNull;
-                          if (m == null) {
+                          if (message.title == "家庭任务") {
+                            navigate(Destination.hall);
+                          } else if (m == null) {
                             navigate(Destination.purchase);
                           } else if (session.rows[m]!.closed) {
                             navigate(Destination.order, m);
@@ -257,7 +286,14 @@ class _HomeState extends State<Home> {
               ),
               TextButton(
                 onPressed: () => navigate(Destination.profile),
-                child: Text(session.user.label),
+                child: SizedBox(
+                  width: 54,
+                  child: Text(
+                    session.house.name(session.user),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
               ),
             ],
           ),
@@ -280,6 +316,7 @@ class _HomeState extends State<Home> {
           body: SafeArea(
             child: Column(
               children: [
+                if (session.storageError != null) Text(session.storageError!),
                 if (session.busy) const LinearProgressIndicator(),
                 if (session.error case final msg?)
                   Padding(

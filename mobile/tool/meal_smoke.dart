@@ -249,7 +249,63 @@ Future<void> rotation() async {
   );
 }
 
+Future<void> features(TableStore store) async {
+  const u = Member.guest;
+  await store.load(u);
+  await store.saveProfile(u, '新昵称', ['鸡蛋']);
+  await store.load(u);
+  verify(store.name(u) == '新昵称' && store.diets[u]!.single == '鸡蛋', '资料');
+  await store.task(u, '浇花');
+  await store.load(Member.chef);
+  await store.task(Member.chef, '浇花', store.tasks.first);
+  await store.load(u);
+  verify(store.tasks.first.done, '任务');
+  await store.task(u, '浇花', store.tasks.first);
+  await store.setMode(u, 'purchase', 'quiet');
+  await store.addOption(u, Dictionary.categories, '甜品');
+  await store.addOption(u, Dictionary.slots, '下午茶');
+  await store.addOption(u, Dictionary.units, '袋');
+  await store.load(u);
+  verify(
+    !store.tasks.first.done &&
+        store.preferences[u]!['purchase'] == 'quiet' &&
+        store.units.contains('袋') &&
+        store.categories.contains('甜品'),
+    '设置',
+  );
+  await store.publish(
+    u,
+    const Recipe('', '', '蛋糕', '甜品', [Part('鸡蛋', 1000, unit: '袋')], version: 0),
+  );
+  await store.load(u);
+  final r = store.recipes.firstWhere((r) => r.title == '蛋糕');
+  verify(
+    store.warning(r).contains('新昵称') && r.parts.first.unit == '袋',
+    '忌口和自定义单位',
+  );
+  final cutoff = DateTime.utc(2026, 12, 18, 16);
+  final tea = await store.reserve(
+    u,
+    '2026-12-18',
+    store.slots.last,
+    '',
+    cutoff: cutoff,
+  );
+  final seen = (await store.load(u))[tea]!;
+  await store.write(
+    u,
+    tea,
+    seen,
+    TableAction.submitVotes,
+    votes: {r.id: Serving(r, 2)},
+  );
+  verify((await store.load(u))[tea]!.needs.first.unit == '袋', '自定义单位采购');
+  stdout.writeln('${store.runtimeType} 任务、资料、设置、自定义餐通过');
+}
+
 Future<void> main() async {
+  await features(LocalTable(clock: () => DateTime.utc(2026, 12, 17, 10)));
+
   await rotation();
   await family(LocalTable(clock: () => DateTime.utc(2026, 12, 17, 10)));
 
@@ -278,6 +334,7 @@ Future<void> main() async {
       await exercise(client);
       await ideaOnly(client, slot: Slot.dinner);
       await family(client);
+      await features(client);
     } finally {
       client.close();
     }

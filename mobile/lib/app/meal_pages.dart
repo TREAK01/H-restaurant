@@ -1,3 +1,4 @@
+import 'personal.dart';
 import 'family_controls.dart';
 
 import 'package:material_ui/material_ui.dart';
@@ -55,7 +56,7 @@ class MealPages extends StatelessWidget {
             (e) =>
                 !e.value.closed &&
                 (session.schedule.visible(e.key) ||
-                    e.key.special ||
+                    !e.key.regular ||
                     e.value.phase == Phase.serving ||
                     session.focus == e.key),
           )
@@ -104,6 +105,7 @@ class MealPages extends StatelessWidget {
           entry == entries.first
               ? card
               : ExpansionTile(
+                  key: PageStorageKey(m.name),
                   title: Text('${session.label(m)} · ${v.phase.label}'),
                   children: [card],
                 ),
@@ -123,13 +125,7 @@ class MealPages extends StatelessWidget {
         );
       }
       children.addAll([
-        title('任务大厅'),
-        const Card(
-          child: ListTile(
-            leading: Icon(Icons.check_circle_outline),
-            title: Text('暂无待办任务'),
-          ),
-        ),
+        ...taskPanel(context, session),
         const ListTile(
           leading: Icon(Icons.view_in_ar_outlined),
           title: Text('家庭 3D · 待开放'),
@@ -141,12 +137,16 @@ class MealPages extends StatelessWidget {
         for (final member in Member.values)
           Card(
             child: ListTile(
-              leading: CircleAvatar(child: Text(member.label[1])),
-              title: Text(member.label),
+              leading: profileAvatar(session, member),
+              title: Text(session.house.name(member)),
               subtitle: Text(
-                session.house.assigned(member, 'chef')
-                    ? '今日掌勺 · 可采购'
-                    : '家庭成员 · 可采购',
+                [
+                  if (session.house.diets[member]!.isNotEmpty)
+                    '忌口 · ${session.house.diets[member]!.join("、")}',
+                  session.house.assigned(member, 'chef')
+                      ? '今日掌勺 · 可采购'
+                      : '家庭成员 · 可采购',
+                ].join('\n'),
               ),
               trailing: member == session.user
                   ? const Icon(Icons.check_circle)
@@ -154,9 +154,11 @@ class MealPages extends StatelessWidget {
               onTap: () => session.switchUser(member),
             ),
           ),
+        profileActions(context, session),
         title('我的分工'),
         rolesPanel(session),
-        historyPanel(session),
+        settingsPanel(context, session),
+        historyPanel(context, session),
         title('数据来源'),
         Card(
           child: ListTile(
@@ -164,7 +166,9 @@ class MealPages extends StatelessWidget {
             subtitle: Text(
               session.connected
                   ? '127.0.0.1:8173 · 手动刷新'
-                  : '关闭应用后重置，数据不会发送给家人。',
+                  : session.canSave
+                  ? '自动保存在本机，不与其他设备同步。'
+                  : '当前无法写入本地，仅在本次预览中保留。',
             ),
             leading: const Icon(Icons.storage_outlined),
           ),
@@ -273,6 +277,7 @@ class MealPages extends StatelessWidget {
         children.addAll([
           WorkPanel(session, 'buyer'),
           title('采购清单'),
+          photoStrip(context, session, meal),
           Text('${session.label(meal)} · ${row.phase.label}'),
         ]);
         if (row.needs.isEmpty && session.house.custom.isEmpty) {
@@ -310,8 +315,8 @@ class MealPages extends StatelessWidget {
           final missing = need.status == 'missing';
           final actor = Member.values
               .where((u) => u.name == need.actor)
-              .firstOrNull
-              ?.label;
+              .map(session.house.name)
+              .firstOrNull;
           children.add(
             Card(
               color: done
@@ -328,7 +333,7 @@ class MealPages extends StatelessWidget {
                   children: [
                     Text(
                       own
-                          ? '自定义订单 · ${Member.values.byName(need.owner!).label} · 截止 ${need.due}'
+                          ? '自定义订单 · ${session.house.name(Member.values.byName(need.owner!))} · 截止 ${need.due}'
                           : confirmed
                           ? '已确认 · 参考用量'
                           : '待确认 · 暂不购买',

@@ -11,11 +11,87 @@ typedef Json = Map<String, dynamic>;
 class MockTable extends TableStore {
   MockTable({this.port = 8173});
   final int port;
+  final _prefVersions = <String, int>{};
+  final _unitIds = <String, String>{};
+  @override
+  Future<void> task(Member u, String title, [Task? prior]) async {
+    if (prior == null) {
+      await _send(u, 'tasks', method: 'POST', body: {'title': title});
+    } else {
+      await _send(
+        u,
+        'tasks/${prior.id}',
+        method: 'PUT',
+        body: {
+          'expected_version': prior.version,
+          'state': prior.done ? 'open' : 'done',
+        },
+      );
+    }
+  }
+
+  @override
+  Future<void> saveProfile(
+    Member u,
+    String nickname,
+    List<String> keywords,
+  ) async {
+    if (nickname != name(u)) {
+      final m = await _send(
+        u,
+        'me',
+        method: 'PATCH',
+        body: {'expected_version': _versions[u], 'nickname': nickname},
+      );
+      _versions[u] = m['version'];
+    }
+    await _send(
+      u,
+      'me/diets',
+      method: 'PUT',
+      body: {'expected_version': _versions[u], 'keywords': keywords},
+    );
+  }
+
+  @override
+  Future<void> setMode(Member u, String topic, String mode) async {
+    await _send(
+      u,
+      'me/preferences',
+      method: 'PUT',
+      body: {
+        'expected_version': _prefVersions[topic] ?? 0,
+        'topic': topic,
+        'mode': mode,
+      },
+    );
+  }
+
+  @override
+  Future<void> addOption(Member u, Dictionary kind, String label) async {
+    await _send(
+      u,
+      kind.name,
+      method: 'POST',
+      body: switch (kind) {
+        Dictionary.categories => {
+          'label': label,
+          'sort_order': categories.length,
+        },
+        Dictionary.units => {'symbol': label},
+        Dictionary.slots => {'label': label, 'kind': 'custom'},
+      },
+    );
+  }
+
   final _versions = <Member, int>{};
   Meal parseMeal(Json m) => Meal(
     m['id'],
     m['local_date'],
-    Slot.values.byName(m['slot_id']),
+    slots.firstWhere((s) => s.name == m['slot_id']),
+    cutoff: m['cutoff_at'] == null
+        ? null
+        : DateTime.parse(m['cutoff_at']).toUtc().add(const Duration(hours: 8)),
     activity: m['booking_mode'] == 'special'
         ? m['activity_name'] ?? '特别活动'
         : '',
@@ -25,14 +101,19 @@ class MockTable extends TableStore {
     Member user,
     String date,
     Slot slot,
-    String activity,
-  ) async => parseMeal(
+    String activity, {
+    DateTime? cutoff,
+  }) async => parseMeal(
     await _send(
       user,
       'meals',
       method: 'POST',
       body: {
         'slot_id': slot.name,
+        if (cutoff != null && activity.isEmpty)
+          'cutoff_at': cutoff
+              .subtract(const Duration(hours: 8))
+              .toIso8601String(),
         'local_date': date,
         'booking_mode': activity.isEmpty ? 'daily' : 'special',
         if (activity.isNotEmpty) 'activity_name': activity,
@@ -95,7 +176,7 @@ class MockTable extends TableStore {
       body: {
         'name': order.title,
         'amount_scaled': order.amount,
-        'unit_id': order.unit,
+        'unit_id': _unitIds[order.unit] ?? order.unit,
         'due_date': order.due,
         'note': order.note,
       },
@@ -185,7 +266,7 @@ class MockTable extends TableStore {
               'purpose': p.seasoning ? 'seasoning' : 'ingredient',
               if (p.amount != null) ...{
                 'amount_scaled': p.amount,
-                'unit_id': p.unit,
+                'unit_id': _unitIds[p.unit] ?? p.unit,
               },
             },
         ],
@@ -195,6 +276,24 @@ class MockTable extends TableStore {
 
   @override
   Future<Map<Meal, TableState>> load(Member user) async {
+    final symbols = {
+      for (final e in await _send(user, 'units') as List)
+        e['id'] as String: e['symbol'] as String,
+    };
+    final types = await _send(user, 'slots') as List;
+    final todos = await _send(user, 'tasks') as List;
+    final prefs = await _send(user, 'me/preferences') as List;
+    slots
+      ..clear()
+      ..addAll([
+        for (final t in types)
+          Slot(
+            t['id'],
+            t['label'],
+            Slot.values.where((v) => v.name == t['kind']).firstOrNull?.index ??
+                3,
+          ),
+      ]);
     final cats = {
       for (final c in await _send(user, 'categories') as List)
         c['id'] as String: c['label'] as String,
@@ -209,7 +308,7 @@ class MockTable extends TableStore {
           Part(
             p['ingredient_text'],
             p['amount_scaled'],
-            unit: p['unit_id'] ?? 'g',
+            unit: symbols[p['unit_id']] ?? 'g',
             seasoning: p['purpose'] == 'seasoning',
           ),
       ],
@@ -243,7 +342,7 @@ class MockTable extends TableStore {
       demand: i['demand_id'],
       amount: i['amount_scaled'] ?? 0,
       ingredient: i['ingredient_text'],
-      unit: i['unit_id'] ?? '',
+      unit: symbols[i['unit_id']] ?? '',
       confirmed: i['stage'] == 'confirmed',
       unknown: i['has_unknown'],
       buyer: i['buyer_id'],
@@ -255,7 +354,7 @@ class MockTable extends TableStore {
     final work = (await _send(user, 'duties') as List).cast<Json>();
     final messages = (await _send(user, 'me/messages') as List).cast<Json>();
     for (final m in meals.where(
-      (m) => Slot.values.any((slot) => slot.name == m['slot_id']),
+      (m) => slots.any((slot) => slot.name == m['slot_id']),
     )) {
       final meal = parseMeal(m);
       final key = meal.name;
@@ -285,6 +384,7 @@ class MockTable extends TableStore {
       }
       final impact = m['service_impact'];
       result[meal] = TableState(
+        names: names,
         phase: Phase.values.byName(m['state']),
         version: m['version'],
         ownVersion: own['version'],
@@ -327,6 +427,8 @@ class MockTable extends TableStore {
     schedule = Schedule(DateTime.utc(2026, 12, 17, 11, 30));
     for (final u in Member.values) {
       final info = members.firstWhere((m) => m['id'] == u.name);
+      names[u] = info['nickname'];
+      diets[u] = (info['keywords'] as List).cast<String>();
       roles[u] = (info['roles'] as List).cast<String>().toSet();
       _versions[u] = info['version'];
     }
@@ -349,6 +451,28 @@ class MockTable extends TableStore {
         ),
     ];
     custom = items.where((i) => i['kind'] == 'custom').map(need).toList();
+    tasks
+      ..clear()
+      ..addAll([
+        for (final t in todos.reversed)
+          Task(
+            t['id'],
+            t['title'],
+            Member.values.byName(t['member_id']),
+            t['version'],
+            t['state'] == 'done',
+          ),
+      ]);
+    preferences[user] = {for (final e in prefs) e['topic']: e['mode']};
+    _prefVersions
+      ..clear()
+      ..addAll({for (final e in prefs) e['topic']: e['version']});
+    units
+      ..clear()
+      ..addAll(symbols.values);
+    _unitIds
+      ..clear()
+      ..addAll({for (final e in symbols.entries) e.value: e.key});
     labels = cats;
     recipes = all;
     return result;

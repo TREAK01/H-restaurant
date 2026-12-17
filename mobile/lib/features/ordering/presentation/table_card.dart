@@ -19,7 +19,7 @@ String glyph(Recipe r) =>
 List<Widget> comments(TableState row, String id) => [
   for (final e in row.votesFor(id).entries) ...[
     Text(
-      '${e.key.label}${e.value.recipe.individual ? " · ${Selection.format(e.value.halves)} 份" : ""}',
+      '${row.names[e.key] ?? e.key.label}${e.value.recipe.individual ? " · ${Selection.format(e.value.halves)} 份" : ""}',
     ),
     if (e.value.note.isNotEmpty) Text(e.value.note),
   ],

@@ -1,3 +1,5 @@
+import '../../../data/archive.dart';
+
 import 'package:flutter/foundation.dart';
 
 import '../../../data/local_table.dart';
@@ -11,7 +13,84 @@ class PreviewSession extends ChangeNotifier {
   Destination get page => _page;
   Member _user = Member.chef;
   Member get user => _user;
-  PreviewSession({this.clock = chinaNow}) : _store = LocalTable(clock: clock);
+  PreviewSession({this.clock = chinaNow, this.archive})
+    : _store = LocalTable(clock: clock) {
+    if (archive != null) {
+      try {
+        final data = archive!.read();
+        if (data != null) {
+          final restored = LocalTable(clock: clock)..restore(data);
+          _store = restored;
+          _user = Member.values.byName(data['user']);
+          _restoreDrafts = data['drafts'];
+        }
+      } catch (_) {
+        storageError = '存档读取失败，已暂停写入以保护原文件。';
+      }
+    }
+  }
+  final Archive? archive;
+  List? _restoreDrafts;
+  String? storageError;
+  bool get canSave => archive != null && !connected && storageError == null;
+  TableStore? _local;
+  Member? _localUser;
+  Map<(Member, Meal), _Draft>? _localDrafts;
+  Future<void> persist() async {
+    final table = _store;
+    if (!canSave || table is! LocalTable || _restoreDrafts != null) return;
+    try {
+      table.photos.removeWhere((p) => !clock().isBefore(p.expires));
+      final data = table.snapshot()
+        ..['user'] = user.name
+        ..['drafts'] = [
+          for (final d in _drafts.entries)
+            {
+              'user': d.key.$1.name,
+              'meal': d.key.$2.name,
+              'v': d.value.version,
+              'votes': encodeBasket(d.value.votes),
+            },
+        ];
+      await archive!.save(data);
+    } catch (_) {
+      storageError = '无法写入本地存档，请检查剩余空间。';
+      _changed();
+    }
+  }
+
+  Future<bool> attach(Uint8List bytes, Meal? meal) => _run(() async {
+    if (!canSave) throw const TableError('请使用独立预览保存图片');
+    final now = clock();
+    if (meal != null) {
+      _rows = await _store.load(user);
+      if (_rows[meal]!.closed) throw const TableError('本餐已归档，无法添加照片');
+    }
+    final key = await archive!.store(bytes);
+    if (meal == null) {
+      house.avatars[user] = key;
+    } else {
+      final limit = DateTime.utc(now.year + 1, now.month + 1, 0).day;
+      final expires = DateTime.utc(
+        now.year + 1,
+        now.month,
+        now.day.clamp(1, limit),
+        now.hour,
+        now.minute,
+        now.second,
+        now.millisecond,
+        now.microsecond,
+      );
+      house.photos.add((
+        path: key,
+        meal: meal.name,
+        by: user,
+        taken: now,
+        expires: expires,
+      ));
+    }
+  });
+
   final DateTime Function() clock;
   TableStore _store;
   Household get house => _store;
@@ -22,7 +101,7 @@ class PreviewSession extends ChangeNotifier {
         ..sort((a, b) => schedule.offset(a).compareTo(schedule.offset(b)));
   Meal? get next => [
     ...pair.reversed,
-    ...active.where((m) => !m.special && !schedule.visible(m)),
+    ...active.where((m) => m.regular && !schedule.visible(m)),
   ].where((m) => rows[m]!.phase != Phase.serving).firstOrNull;
   Meal? focus;
   void _defaults() {
@@ -48,7 +127,12 @@ class PreviewSession extends ChangeNotifier {
     _rows = await _store.load(user);
     _defaults();
   });
-  Future<Meal?> book(String date, Slot slot, String activity) async {
+  Future<Meal?> book(
+    String date,
+    Slot slot,
+    String activity, {
+    DateTime? cutoff,
+  }) async {
     Meal? target;
     final ok = await change((h) async {
       target = activity.isEmpty
@@ -56,7 +140,7 @@ class PreviewSession extends ChangeNotifier {
                 .where((m) => !m.special && m.date == date && m.slot == slot)
                 .firstOrNull
           : null;
-      target ??= await h.reserve(user, date, slot, activity);
+      target ??= await h.reserve(user, date, slot, activity, cutoff: cutoff);
     });
     return ok ? target : null;
   }
@@ -110,6 +194,7 @@ class PreviewSession extends ChangeNotifier {
       (to.page != page || to.meal != null && to.meal != meal);
   void discard() {
     _drafts.remove(_key);
+    persist();
     _amounts.removeWhere((k, _) => k.$1 == user && k.$2 == _key.$2);
     _changed();
   }
@@ -143,6 +228,7 @@ class PreviewSession extends ChangeNotifier {
     } else {
       _drafts[_key] = (version: row.ownVersion, votes: value);
     }
+    persist();
     _changed();
   }
 
@@ -172,11 +258,14 @@ class PreviewSession extends ChangeNotifier {
     _changed();
     try {
       await task();
+      await persist();
       return true;
     } on TableError catch (e) {
       error = e.message;
     } on Exception {
-      error = '未能同步，请核对模拟服务与端口 8173，刷新后再操作。';
+      error = connected
+          ? '未能同步，请核对模拟服务与端口 8173，刷新后再操作。'
+          : '本机操作未完成，请检查存储空间并重试。';
     } finally {
       busy = false;
       _changed();
@@ -188,7 +277,11 @@ class PreviewSession extends ChangeNotifier {
     if (connected ||
         busy ||
         rows.isEmpty ||
-        Schedule(clock()).current == schedule.current) {
+        Schedule(clock()).current == schedule.current &&
+            !house.photos.any((p) => !clock().isBefore(p.expires)) &&
+            !active.any(
+              (m) => m.cutoff != null && !clock().isBefore(m.cutoff!),
+            )) {
       return;
     }
     final old = schedule.current;
@@ -208,6 +301,23 @@ class PreviewSession extends ChangeNotifier {
 
   Future<bool> refresh() => _run(() async {
     _rows = await _store.load(user);
+    if (_restoreDrafts != null) {
+      for (final d in _restoreDrafts!) {
+        final meal = rows.keys.firstWhere((m) => m.name == d['meal']);
+        _drafts[(Member.values.byName(d['user']), meal)] = (
+          version: d['v'],
+          votes: decodeBasket(d['votes']),
+        );
+      }
+      _restoreDrafts = null;
+    }
+    if (canSave) {
+      house.photos.removeWhere((p) => !clock().isBefore(p.expires));
+      archive!.clean({
+        ...house.avatars.values,
+        ...house.photos.map((p) => p.path),
+      });
+    }
     _defaults();
   });
   Future<bool> switchUser(Member next) => _run(() async {
@@ -217,15 +327,23 @@ class PreviewSession extends ChangeNotifier {
     _defaults();
   });
   Future<bool> switchSource() => _run(() async {
-    final TableStore next = connected ? LocalTable(clock: clock) : MockTable();
+    final TableStore next = connected ? _local! : MockTable();
     try {
-      final fresh = await next.load(Member.chef);
-      _store.close();
+      final who = connected ? _localUser! : Member.chef;
+      final fresh = await next.load(who);
+      if (!connected) {
+        _local = _store;
+        _localUser = user;
+        _localDrafts = Map.of(_drafts);
+      } else {
+        _store.close();
+      }
       _store = next;
       _rows = fresh;
-      _user = Member.chef;
+      _user = who;
       _amounts.clear();
       _drafts.clear();
+      if (!connected) _drafts.addAll(_localDrafts!);
       _meals.clear();
       focus = null;
       _defaults();

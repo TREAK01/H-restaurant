@@ -1,5 +1,6 @@
 import '../domain/table.dart';
 import 'examples.dart';
+part 'snapshot.dart';
 
 class _MealData {
   _MealData(this.meal);
@@ -32,7 +33,7 @@ class LocalTable extends TableStore {
   @override
   List<Recipe> get recipes => List.unmodifiable(_catalog.values);
   @override
-  List<String> get categories => const ['主食', '家常菜', '汤羹', '饮品'];
+  final List<String> categories = ['主食', '家常菜', '汤羹', '饮品'];
   @override
   Future<void> publish(Member user, Recipe recipe) async {
     final key = recipe.id.isEmpty ? 'local-${_catalog.length}' : recipe.id;
@@ -52,13 +53,27 @@ class LocalTable extends TableStore {
     if (next.today != schedule.today) duties.clear();
     schedule = next;
     for (final row in _rows.values) {
-      if (!row.meal.special && schedule.offset(row.meal) < -1 && !row.closed) {
+      if (!row.closed &&
+          !row.meal.special &&
+          (row.meal.slot.custom
+              ? !next.now.isBefore(row.meal.cutoff!)
+              : schedule.offset(row.meal) < -1)) {
         row.phase = row.phase == Phase.serving ? Phase.ended : Phase.expired;
         row.version++;
       }
     }
     for (final m in schedule.pair) {
       _rows.putIfAbsent(m, () => _MealData(m));
+    }
+  }
+
+  @override
+  Future<void> task(Member u, String title, [Task? prior]) async {
+    await super.task(u, title, prior);
+    if (prior == null) {
+      for (final who in Member.values.where((w) => w != u)) {
+        _inboxes[who]!.insert(0, Notice('msg${++serial}', '家庭任务', title));
+      }
     }
   }
 
@@ -121,14 +136,20 @@ class LocalTable extends TableStore {
     Member user,
     String date,
     Slot slot,
-    String activity,
-  ) async {
+    String activity, {
+    DateTime? cutoff,
+  }) async {
     _tick();
     final m = activity.isEmpty
-        ? schedule.daily(date, slot)
+        ? Meal('$date-${slot.name}', date, slot, cutoff: cutoff)
         : Meal('event-${++serial}', date, slot, activity: activity);
     if (date.compareTo(schedule.today) < 0 ||
-        !m.special && schedule.offset(m) < -1) {
+        m.regular && schedule.offset(m) < -1 ||
+        !m.special &&
+            slot.custom &&
+            (cutoff == null ||
+                !cutoff.isAfter(schedule.now) ||
+                dateOf(cutoff) != date)) {
       throw const TableError('该餐已轮出，请改选日期或餐次');
     }
     _rows.putIfAbsent(m, () => _MealData(m));
@@ -195,6 +216,7 @@ class LocalTable extends TableStore {
     final open = row.phase == Phase.open;
     return TableState(
       phase: row.phase,
+      names: Map.of(names),
       planned: Map.unmodifiable(row.planned),
       actual: Map.unmodifiable(row.actual),
       version: row.version,
@@ -222,9 +244,9 @@ class LocalTable extends TableStore {
       impact:
           row.phase == Phase.confirmed &&
           (row.meal.date != schedule.today ||
-              !row.meal.special &&
+              row.meal.regular &&
                   _rows.values.any(
-                    (r) => !r.meal.special && r.phase == Phase.serving,
+                    (r) => r.meal.regular && r.phase == Phase.serving,
                   ) ||
               row.orders.values.any(
                 (o) => o.keys.any((k) => !row.menu.containsKey(k)),
@@ -377,7 +399,7 @@ class LocalTable extends TableStore {
         name: preserve
             ? previous.name
             : action == TableAction.buy
-            ? user.label
+            ? name(user)
             : null,
       );
       if (action == TableAction.missing) {
@@ -444,10 +466,10 @@ class LocalTable extends TableStore {
         row.menu = {};
 
       case TableAction.serve:
-        if (!meal.special) {
+        if (meal.regular) {
           _previous = null;
           for (final e in _rows.entries) {
-            if (!e.key.special && e.value.phase == Phase.serving) {
+            if (e.key.regular && e.value.phase == Phase.serving) {
               _previous = e.key;
               e.value.phase = Phase.ended;
               e.value.version++;
@@ -458,7 +480,7 @@ class LocalTable extends TableStore {
       case TableAction.cancelService:
         row.phase = Phase.confirmed;
         row.actual.clear();
-        if (!meal.special) {
+        if (meal.regular) {
           if (_previous != null && schedule.offset(_previous!) >= -1) {
             _rows[_previous]!.phase = Phase.serving;
             _rows[_previous]!.version++;
@@ -467,7 +489,7 @@ class LocalTable extends TableStore {
         }
       case TableAction.endMeal:
         row.phase = Phase.ended;
-        if (!meal.special) _previous = null;
+        if (meal.regular) _previous = null;
       default:
         throw stale;
     }

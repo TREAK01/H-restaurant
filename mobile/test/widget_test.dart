@@ -250,6 +250,47 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byIcon(Icons.drafts_outlined), findsOneWidget);
   });
+  testWidgets('大厅发布、完成、重开任务与忌口提醒', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(const HejialiApp(clock: evening));
+    await tester.pumpAndSettle();
+    Future<void> tap(String label) async {
+      final f = find.text(label).last;
+      await tester.ensureVisible(f);
+      await tester.pumpAndSettle();
+      await tester.tap(f);
+      await tester.pumpAndSettle();
+    }
+
+    await tap('发布任务');
+    await tester.enterText(find.byType(TextField), '浇花');
+    await tap('确定');
+    await tap('浇花');
+    await tap('已完成 · 1');
+    await tap('浇花');
+    expect(find.text('已完成 · 1'), findsNothing);
+    await tap('我的');
+    await tap('编辑资料');
+    await tester.enterText(find.byType(TextFormField).first, '林');
+    await tester.enterText(find.byType(TextFormField).last, '大米、姜');
+    await tap('保存');
+    expect(find.textContaining('忌口 · 大米'), findsOneWidget);
+    await tap('设置');
+    await tap('计量单位');
+    await tap('添加计量单位');
+    await tester.enterText(find.byType(TextField), '盒');
+    await tap('确定');
+    expect(find.text('盒'), findsOneWidget);
+    await tap('点餐');
+    await tester.tap(find.byKey(const Key('add-rice')));
+    await tester.pumpAndSettle();
+    await tap('提交点餐');
+    expect(find.text('家人忌口提醒'), findsOneWidget);
+    await tap('取消');
+    expect(find.text('我点的菜 · 1'), findsOneWidget);
+  });
   for (final width in [360, 390, 393, 402, 430]) {
     testWidgets('五页布局 ${width}px', (tester) async {
       tester.view.physicalSize = Size(width.toDouble(), 780);
