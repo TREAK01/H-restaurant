@@ -89,8 +89,8 @@ const simulated = new Set([
 export const spec = {
   openapi: '3.0.3',
   info: {
-    title: '合家里 · 接口评审稿',
-    version: '1.0.0-rc.1',
+    title: '合家里 · 接口规范',
+    version: '1.0.0',
     description: '本文件合并展示两套服务。管理端仅本机独立监听。WSS /api/v1/changes 帧见 Change。',
   },
   paths: {},
