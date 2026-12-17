@@ -2,7 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../features/ordering/application/session.dart';
 import '../features/ordering/contract/selection.dart';
-import '../features/ordering/presentation/order_card.dart';
+import 'meal_pages.dart';
 
 class Home extends StatefulWidget {
   const Home({super.key});
@@ -32,7 +32,9 @@ class _HomeState extends State<Home> {
           context: context,
           builder: (dialog) => AlertDialog(
             title: const Text('离开前怎么处理？'),
-            content: Text('${session.meal!.label}还有未提交的点菜。保留后可在本次预览中继续编辑。'),
+            content: Text(
+              '${session.label(session.meal!)}还有未提交的点菜。保留后可在本次预览中继续编辑。',
+            ),
             actions: [
               TextButton(
                 onPressed: () => Navigator.pop(dialog, ExitDecision.cancel),
@@ -56,162 +58,155 @@ class _HomeState extends State<Home> {
         return;
       }
     }
-    setState(() => session.visit(to, decision: decision));
+    session.visit(to, decision: decision);
   }
 
   @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final page = session.page;
-    final meal = session.meal;
-    final large = MediaQuery.textScalerOf(context).scale(14) > 18;
-    return PopScope(
-      canPop: page == Destination.hall,
-      onPopInvokedWithResult: (didPop, result) {
-        if (!didPop && !prompting) navigate(Destination.hall);
-      },
-      child: Scaffold(
-        appBar: AppBar(
-          title: Text(page.label),
-          actions: [
-            if (!large)
-              Padding(
-                padding: const EdgeInsets.only(right: 18),
-                child: Text('合家里 · 本地预览', style: theme.textTheme.labelLarge),
+  void initState() {
+    super.initState();
+    session.refresh();
+  }
+
+  @override
+  void dispose() {
+    session.dispose();
+    super.dispose();
+  }
+
+  Future<bool> confirm(String title, String message) async {
+    return await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: Text(title),
+            content: Text(message),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('取消'),
               ),
-          ],
-        ),
-        bottomNavigationBar: NavigationBar(
-          labelBehavior: large
-              ? NavigationDestinationLabelBehavior.alwaysHide
-              : NavigationDestinationLabelBehavior.alwaysShow,
-          selectedIndex: page.index,
-          onDestinationSelected: (index) => navigate(Destination.values[index]),
-          destinations: [
-            for (final tab in Destination.values)
-              NavigationDestination(
-                icon: Icon(icons[tab.index]),
-                label: tab.label,
-                tooltip: tab.label,
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('继续'),
               ),
-          ],
-        ),
-        body: SafeArea(
-          child: AnimatedSwitcher(
-            duration: MediaQuery.disableAnimationsOf(context)
-                ? Duration.zero
-                : const Duration(milliseconds: 180),
-            child: ListView(
-              key: ValueKey(page),
-              padding: const EdgeInsets.all(16),
+            ],
+          ),
+        ) ??
+        false;
+  }
+
+  Future<void> perform(Meal meal, TableAction action) async {
+    final row = session.rows[meal]!;
+    if (action == TableAction.serve &&
+        row.impact &&
+        !await confirm('确认开饭？', '本餐可能跨日期、有待确认菜或将结束上一顿普通餐。只采用已确认菜单。')) {
+      return;
+    }
+    if (action == TableAction.endMeal &&
+        !await confirm('结束用餐？', '将结束${session.label(meal)}。')) {
+      return;
+    }
+    if (!mounted) return;
+    final success = await session.perform(meal, action);
+    if (!mounted || !success) return;
+    final messenger = ScaffoldMessenger.of(context)..clearSnackBars();
+    messenger.showSnackBar(
+      SnackBar(
+        duration: const Duration(seconds: 2),
+        content: Text(switch (action) {
+          TableAction.submitVotes => '已提交 · ${session.label(meal)}',
+          TableAction.confirmMenu => '菜单已确认，采购清单已更新',
+          TableAction.buy => '已记录购买人：${session.user.label}',
+          _ => '本餐信息已更新',
+        }),
+      ),
+    );
+  }
+
+  Future<void> source() async {
+    if (await confirm(
+          '切换预览数据？',
+          '切换成功后将清除本机预览和草稿。模拟服务需先启动，并将设备端口 8173 转发至电脑。',
+        ) &&
+        mounted) {
+      await session.switchSource();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: session,
+    builder: (context, child) {
+      final page = session.page;
+      final large = MediaQuery.textScalerOf(context).scale(14) > 18;
+      return PopScope(
+        canPop: page == Destination.hall,
+        onPopInvokedWithResult: (didPop, result) {
+          if (!didPop && !prompting) navigate(Destination.hall);
+        },
+        child: Scaffold(
+          appBar: AppBar(
+            title: Text(page.label),
+            actions: [
+              if (!large) Text(session.connected ? '模拟服务' : '本地预览'),
+              IconButton(
+                onPressed: session.busy ? null : session.refresh,
+                icon: const Icon(Icons.refresh),
+                tooltip: '刷新',
+              ),
+              TextButton(
+                onPressed: () => navigate(Destination.profile),
+                child: Text(session.user.label),
+              ),
+            ],
+          ),
+          bottomNavigationBar: NavigationBar(
+            labelBehavior: large
+                ? NavigationDestinationLabelBehavior.alwaysHide
+                : NavigationDestinationLabelBehavior.alwaysShow,
+            selectedIndex: page.index,
+            onDestinationSelected: (index) =>
+                navigate(Destination.values[index]),
+            destinations: [
+              for (final tab in Destination.values)
+                NavigationDestination(
+                  icon: Icon(icons[tab.index]),
+                  label: tab.label,
+                  tooltip: tab.label,
+                ),
+            ],
+          ),
+          body: SafeArea(
+            child: Column(
               children: [
-                if (large) const Text('合家里 · 本地预览'),
-                if (meal != null) ...[
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 4,
-                    children: [
-                      for (final option in Meal.values)
-                        ChoiceChip(
-                          label: Text(option.label),
-                          selected: meal == option,
-                          onSelected: (_) => navigate(page, option),
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-                ],
-                switch (page) {
-                  Destination.hall => Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Text('家庭餐桌', style: theme.textTheme.headlineSmall),
-                      const SizedBox(height: 10),
-                      Card(
-                        child: Padding(
-                          padding: const EdgeInsets.all(20),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Icon(
-                                Icons.dinner_dining,
-                                size: 40,
-                                color: theme.colorScheme.primary,
-                              ),
-                              const SizedBox(height: 12),
-                              Text('今天晚餐', style: theme.textTheme.titleLarge),
-                              const Text('用餐中 · 白米饭'),
-                              const SizedBox(height: 18),
-                              FilledButton(
-                                onPressed: () =>
-                                    navigate(Destination.order, Meal.breakfast),
-                                child: const Text('预订明天早餐'),
-                              ),
-                              TextButton(
-                                onPressed: () =>
-                                    navigate(Destination.purchase, Meal.dinner),
-                                child: const Text('查看晚餐采购'),
-                              ),
-                            ],
-                          ),
-                        ),
+                if (session.busy) const LinearProgressIndicator(),
+                if (session.error case final msg?)
+                  Padding(
+                    padding: const EdgeInsets.all(8),
+                    child: Text(
+                      msg,
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.error,
                       ),
-                      const SizedBox(height: 20),
-                      Text('任务大厅', style: theme.textTheme.headlineSmall),
-                      const SizedBox(height: 12),
-                      const Text('暂无待办任务'),
-                      const Divider(height: 40),
-                      const Text('家庭 3D · 待开放'),
-                    ],
+                    ),
                   ),
-                  Destination.order => OrderCard(
-                    value: session.selection,
-                    adjust: (n) => setState(() => session.adjust(n)),
-                    add: () => setState(session.add),
-                    remove: () => setState(session.remove),
+                Expanded(
+                  child: AbsorbPointer(
+                    absorbing: session.busy,
+                    child: session.rows.isEmpty
+                        ? const Center(child: Text('正在读取餐桌'))
+                        : MealPages(
+                            session: session,
+                            navigate: navigate,
+                            perform: perform,
+                            onSource: source,
+                          ),
                   ),
-                  Destination.kitchen => _Info(
-                    title: '掌勺看板',
-                    message: '${meal!.label} · 暂无备餐信息',
-                  ),
-                  Destination.purchase => _Info(
-                    title: '采购清单',
-                    message: '${meal!.label} · 暂无待买物品',
-                  ),
-                  Destination.profile => const _Info(
-                    title: '家庭连接',
-                    message: '尚未绑定家庭服务器',
-                  ),
-                },
-                const SizedBox(height: 24),
-                Text(
-                  '预览数据仅在本次运行中保留，不会发送给家人。',
-                  style: theme.textTheme.bodySmall,
                 ),
               ],
             ),
           ),
         ),
-      ),
-    );
-  }
-}
-
-class _Info extends StatelessWidget {
-  const _Info({required this.title, required this.message});
-  final String title, message;
-  @override
-  Widget build(BuildContext context) => Card(
-    child: Padding(
-      padding: const EdgeInsets.all(20),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(title, style: Theme.of(context).textTheme.titleLarge),
-          const SizedBox(height: 12),
-          Text(message),
-        ],
-      ),
-    ),
+      );
+    },
   );
 }

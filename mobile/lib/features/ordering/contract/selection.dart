@@ -1,3 +1,6 @@
+import '../../../domain/table.dart';
+export '../../../domain/table.dart';
+
 enum Destination {
   hall('大厅'),
   order('点餐'),
@@ -6,16 +9,6 @@ enum Destination {
   profile('我的');
 
   const Destination(this.label);
-  final String label;
-}
-
-// Local preview IDs only. Server meals will be indexed by meal_id.
-enum Meal {
-  lunch('今天午餐'),
-  dinner('今天晚餐'),
-  breakfast('明天早餐');
-
-  const Meal(this.label);
   final String label;
 }
 
