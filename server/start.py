@@ -23,6 +23,7 @@ from cryptography import x509
 from cryptography.hazmat.primitives.serialization import Encoding
 
 from admin import create_admin, setup
+from binding_console import console
 from app import create_app
 from certificates import issue_tls
 from review import pending
@@ -214,7 +215,17 @@ async def serve(store, host, der, ports, check_only):
             print(
                 "恢复审核尚未完成，仅启动管理后台。完成审核后请重新启动。", flush=True
             )
-        await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        shortcut = None
+        if family:
+            if host == LOCAL:
+                print("注意：当前仅本机访问。手机绑定需使用服务器的局域网地址。")
+            shortcut = asyncio.create_task(console(store, admin))
+        try:
+            await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            if shortcut:
+                shortcut.cancel()
+                await asyncio.gather(shortcut, return_exceptions=True)
         raise RuntimeError("一个服务意外退出，已协调关闭其他服务。")
     finally:
         for server, _ in listeners:

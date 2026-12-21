@@ -70,7 +70,7 @@ def build(folder):
     )
     dest = ROOT / "archives/windows"
     dest.mkdir(exist_ok=True, parents=True)
-    archive = dest / "Hejiali-Server-0.8.1-win64.zip"
+    archive = dest / "Hejiali-Server-0.9.0-win64.zip"
     with ZipFile(archive.with_suffix(".tmp"), "w", ZIP_DEFLATED) as z:
         for path in sorted(package.rglob("*")):
             if path.is_file():
