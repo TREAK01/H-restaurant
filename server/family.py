@@ -77,13 +77,9 @@ def routes(route):
         name = b.get("nickname", tx.me["nickname"]).strip()
         check(name and len(name) <= 40)
         if b.get("file_id"):
-            f = tx.get("file", b["file_id"])
-            check(
-                f["account_id"] == tx.me["account_id"]
-                and f["storage_state"] == "ready",
-                "FORBIDDEN",
-                403,
-            )
+            from photos import attach
+
+            attach(tx, b["file_id"])
         tx.t = max(tx.t, tx.me["updated_at"] + 1)
         return member(
             tx,

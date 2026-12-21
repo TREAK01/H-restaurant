@@ -5,6 +5,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 from fastapi.concurrency import run_in_threadpool
 from jsonschema import Draft7Validator, FormatChecker
+import changes, photos
 import identity, catalog, family, meals, timing, shopping
 from store import Store, ROOT, Problem, check, uid, iso, encode, DAY
 
@@ -93,6 +94,7 @@ def perform(s, tx, method, path, fn, headers, body, params):
         state="done",
         result_ref=None if joining else encode(result),
     )
+    changes.record(tx, path, params, result)
     return result
 
 
@@ -125,22 +127,50 @@ def create_app(store=None):
                 try:
                     if path in ("registrations", "replacements"):
                         attempts.limit(s.clock(), request.client.host)
+                    upload = method == "POST" and path == "files"
+                    if upload:
+
+                        def auth():
+                            with s.tx() as tx:
+                                identity.authenticate(
+                                    s, tx, request.headers.get("authorization", "")
+                                )
+
+                        await run_in_threadpool(auth)
                     raw = bytearray()
                     async for chunk in request.stream():
-                        check(len(raw) + len(chunk) <= 524288, "BODY_TOO_LARGE", 413)
+                        check(
+                            len(raw) + len(chunk)
+                            <= (photos.LIMIT if upload else 524288),
+                            "BODY_TOO_LARGE",
+                            413,
+                        )
                         raw.extend(chunk)
                     check(
                         not raw
                         or request.headers.get("content-type", "").split(";")[0]
-                        == "application/json",
+                        == (
+                            "application/octet-stream" if upload else "application/json"
+                        ),
                         "INVALID_MEDIA_TYPE",
                         415,
                     )
-                    body = json.loads(raw) if raw else {}
-                    check(validator.is_valid(body))
+                    if upload:
+                        checksum = request.headers.get("x-content-sha256", "")
+                        body = dict(
+                            checksum=checksum,
+                            mime=await run_in_threadpool(
+                                photos.validate, raw, checksum
+                            ),
+                        )
+                    else:
+                        body = json.loads(raw) if raw else {}
+                        check(validator.is_valid(body))
 
                     def run():
                         with s.tx() as tx:
+                            tx.root = s.root
+                            tx.raw = raw
                             tx.params = request.query_params
                             data = perform(
                                 s,
@@ -152,6 +182,9 @@ def create_app(store=None):
                                 body,
                                 request.path_params,
                             )
+                            if isinstance(data, Response):
+                                data.headers.update(headers)
+                                return data
                             if status == 204:
                                 return Response(status_code=204, headers=headers)
                             return JSONResponse(
@@ -191,6 +224,7 @@ def create_app(store=None):
 
     for path in ("connection", "registrations", "replacements"):
         route("GET" if path == "connection" else "POST", path)(None)
-    for module in (identity, catalog, family, timing, shopping, meals):
+    for module in (identity, catalog, family, timing, shopping, meals, photos):
         module.routes(route)
+    changes.register(app, s)
     return app

@@ -43,12 +43,9 @@ def save(tx, r, b):
     name = b["name"].strip()
     check(name and len(name) <= 100)
     if b.get("file_id"):
-        f = tx.get("file", b["file_id"])
-        check(
-            f["account_id"] == tx.me["account_id"] and f["storage_state"] == "ready",
-            "FORBIDDEN",
-            403,
-        )
+        from photos import attach
+
+        attach(tx, b["file_id"])
     num = tx.first("select count(*) from revision where recipe_id=?", r["id"])[0] + 1
     key = tx.add(
         "revision",
