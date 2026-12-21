@@ -239,6 +239,13 @@ def create_admin(s, port=8444):
                     job = pending(tx)
                     if method == "GET" and path == "settings":
                         result = manage(s, tx, path, method, b)
+                        pairing = s.root / "pairing.json"
+                        if pairing.exists() and not job:
+                            info = json.loads(pairing.read_text("utf8"))
+                            if info.get("family_id") == s.family:
+                                result["pairing"] = {
+                                    k: info[k] for k in ("url", "family_id", "ca")
+                                }
                         if job:
                             result.update(
                                 restore_id=job["id"], restore_version=job["row_version"]

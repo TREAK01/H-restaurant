@@ -3,6 +3,7 @@
 <h1>合家里 · 本机管理</h1><small>家庭服务器　/　仅限本机</small>
 <section id="login"><input id="name" autocomplete="username" placeholder="管理员"><input id="pass" type="password" autocomplete="current-password" placeholder="密码"><button id="enter">登录</button></section>
 <main hidden id="panel"><button id="invite">生成注册码</button><button id="refresh">刷新</button><button id="exit">退出</button>
+<section id="pair" hidden><h2>手机连接资料</h2><small id="url"></small> <button id="copy">复制连接资料</button><p>发给家人后，请另行核对启动窗口的证书指纹。注册码分开发送。</p></section>
 <section id="review" hidden></section><section><h2>家庭成员</h2><div id="accounts"></div></section><section><h2>有效邀请</h2><div id="codes"></div></section>
 <section><h2>保存策略</h2>新上传实拍保留月数 <input id="months" type="number" min="1"><br>备份保留天数 <input id="days" type="number" min="1"><br>每日备份时间 <input id="clock" type="time"><button id="save">保存</button></section>
 <section><input id="confirm" type="password" placeholder="敏感操作前再次输入密码"></section></main>
@@ -10,7 +11,7 @@
 <script>
 const el=id=>document.getElementById(id)
 let csrf='',version,timer
-function clear(){csrf='';el('panel').hidden=true;el('login').hidden=false;el('confirm').value='';el('result').textContent='';for(const k of ['accounts','codes'])el(k).replaceChildren()}
+function clear(){el('pair').hidden=true;el('copy').onclick=null;csrf='';el('panel').hidden=true;el('login').hidden=false;el('confirm').value='';el('result').textContent='';for(const k of ['accounts','codes'])el(k).replaceChildren()}
 async function api(path,method='GET',body,verify=false){
  if(verify){body.admin_password=el('confirm').value;el('confirm').value=''}
  const r=await fetch('/admin/api/v1/'+path,{method,headers:{'Content-Type':'application/json','X-CSRF-Token':csrf,'Idempotency-Key':crypto.randomUUID()},body:JSON.stringify(body)})
@@ -28,6 +29,11 @@ async function submit(path,body,method='POST',verify=true){
 }
 async function refresh(){
  const settings=await api('settings')
+ el('pair').hidden=!settings.pairing
+ if(settings.pairing){
+ el('url').textContent=settings.pairing.url
+ el('copy').onclick=async()=>{await navigator.clipboard.writeText(JSON.stringify(settings.pairing));el('copy').textContent='已复制';setTimeout(()=>el('copy').textContent='复制连接资料',2000)}
+ }
  const box=el('review');box.hidden=!settings.restore_id;box.replaceChildren()
  if(settings.restore_id){
  const root='restores/'+settings.restore_id

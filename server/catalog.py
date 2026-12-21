@@ -45,7 +45,13 @@ def save(tx, r, b):
     if b.get("file_id"):
         from photos import attach
 
-        attach(tx, b["file_id"])
+        existing = tx.first(
+            "select 1 from revision where recipe_id=? and file_id=? and sealed_at is not null",
+            r["id"],
+            b["file_id"],
+        )
+        if not existing:
+            attach(tx, b["file_id"])
     num = tx.first("select count(*) from revision where recipe_id=?", r["id"])[0] + 1
     key = tx.add(
         "revision",
