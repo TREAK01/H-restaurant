@@ -32,6 +32,8 @@ dist/
 build/
 .dart_tool/
 .venv/
+.venv-*/
+.ruff_cache/
 __pycache__/
 *.pyc
 .DS_Store

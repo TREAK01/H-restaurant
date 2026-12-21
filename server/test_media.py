@@ -1,8 +1,9 @@
-from test_api import Case
 from hashlib import sha256
 from io import BytesIO
+
 from PIL import Image
-from store import uid, DAY
+from store import DAY, uid
+from test_api import Case
 
 
 class Media(Case):

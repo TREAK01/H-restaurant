@@ -1,9 +1,12 @@
+import tempfile
+import unittest
 from concurrent.futures import ThreadPoolExecutor
-import tempfile, unittest
+
+from app import contract, create_app
 from fastapi.testclient import TestClient
-from app import create_app
-from store import Store, uid
 from identity import issue
+from jsonschema import Draft7Validator, FormatChecker
+from store import Store, uid
 
 
 class Case(unittest.TestCase):
@@ -26,6 +29,22 @@ class Case(unittest.TestCase):
             json=body,
         )
         self.assertEqual(r.status_code, status, (path, r.text))
+        if status in (200, 201):
+            op = contract["paths"][
+                next(
+                    rt.path
+                    for rt in self.app.routes
+                    if rt.path_regex.fullmatch("/api/v1/" + path.split("?")[0])
+                    and r.request.method in getattr(rt, "methods", [])
+                )
+            ][r.request.method.lower()]
+            schema = op["responses"][str(status)]["content"]["application/json"][
+                "schema"
+            ]
+            Draft7Validator(
+                dict(schema, components=contract["components"]),
+                format_checker=FormatChecker(),
+            ).validate(r.json())
         if status == 204:
             return
         if status >= 400:

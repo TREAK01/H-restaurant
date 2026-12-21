@@ -1,13 +1,23 @@
-import json, logging, sqlite3
+import json
+import logging
+import sqlite3
 from collections import deque
 from threading import Lock
+
+import catalog
+import changes
+import family
+import identity
+import maintenance
+import meals
+import photos
+import shopping
+import timing
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse, Response
 from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import JSONResponse, Response
 from jsonschema import Draft7Validator, FormatChecker
-import changes, photos, maintenance
-import identity, catalog, family, meals, timing, shopping
-from store import Store, ROOT, Problem, check, uid, iso, encode, DAY
+from store import DAY, ROOT, Problem, Store, check, encode, iso, uid
 
 contract = json.loads((ROOT / "api/openapi.json").read_text("utf-8-sig"))
 log = logging.getLogger("uvicorn.error")
@@ -100,6 +110,14 @@ def perform(s, tx, method, path, fn, headers, body, params):
 
 def create_app(store=None):
     s = store or Store()
+    from review import pending
+
+    with s.tx() as tx:
+        check(
+            not (s.root / "incomplete").exists() and not pending(tx),
+            "RECOVERY_PENDING",
+            503,
+        )
     app = FastAPI(
         lifespan=maintenance.lifespan(s),
         openapi_url=None,
@@ -174,6 +192,7 @@ def create_app(store=None):
                     def run():
                         with s.tx() as tx:
                             tx.root = s.root
+                            tx.channel_key = s.digest("channel-storage-v1")
                             tx.raw = raw
                             tx.params = request.query_params
                             data = perform(

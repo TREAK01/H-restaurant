@@ -1,4 +1,5 @@
 import secrets
+
 from store import DAY, check, iso, public
 
 
@@ -59,6 +60,9 @@ def join(s, tx, scope, b, replace):
         check(0 < len(name) <= 40)
         account = tx.add("account")
         member = tx.add("member", account_id=account, nickname=name)
+        from family import refresh_people
+
+        refresh_people(tx)
     tx.update("code", c, used_at=tx.t)
     binding = tx.add(
         "binding",

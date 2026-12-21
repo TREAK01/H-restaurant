@@ -1,9 +1,10 @@
-from test_api import Case, TestClient, uid
-from admin import setup, create_admin
-from maintenance import snapshot, recover
-from store import DAY
-from pathlib import Path
 import tempfile
+from pathlib import Path
+
+from admin import create_admin, setup
+from maintenance import recover, snapshot
+from store import DAY
+from test_api import Case, TestClient, uid
 
 
 class Management(Case):
@@ -30,8 +31,93 @@ class Management(Case):
         self.assertNotIn(
             "code", client.post(prefix + "codes", json=obj, headers=h).json()["data"]
         )
+        self.register("甲")
+        row = client.get(prefix + "accounts").json()["data"][0]
+
+        def action(path, data, method="POST"):
+            headers = dict(h)
+            headers["Idempotency-Key"] = uid()
+            return client.request(
+                method,
+                prefix + path,
+                json=dict(data, admin_password=password),
+                headers=headers,
+            )
+
+        self.assertEqual(
+            action(
+                "codes/" + c.json()["data"]["code_id"] + "/revocations",
+                dict(expected_version=1),
+            ).status_code,
+            204,
+        )
+        self.assertEqual(
+            action(
+                "settings", dict(expected_version=1, purchase_photo_months=6), "PATCH"
+            ).status_code,
+            200,
+        )
+        self.assertEqual(
+            action(
+                "bindings/" + row["binding_id"] + "/revocations",
+                dict(expected_version=row["binding_version"]),
+            ).status_code,
+            204,
+        )
+        self.assertEqual(
+            action(
+                "accounts/" + row["id"],
+                dict(expected_version=row["version"] + 1, status="disabled"),
+                "PATCH",
+            ).status_code,
+            200,
+        )
         self.t += 900000
         self.assertEqual(client.get(prefix + "codes").status_code, 401)
+
+    def test_review(self):
+        from app import create_app
+        from identity import authenticate
+        from review import pending, review
+        from store import Problem
+
+        t = self.register("甲")
+        self.register("乙")
+        key = snapshot(self.s)
+        with tempfile.TemporaryDirectory() as tmp:
+            recovered = recover(self.s, key, Path(tmp) / "copy", True)
+            with self.assertRaises(Problem):
+                create_app(recovered)
+            setup(recovered, "recovery", uid())
+            with recovered.tx() as tx:
+                admin = tx.first("select id from admin")[0]
+                path = "restores/" + pending(tx)["id"]
+                devices = review(recovered, tx, admin, path + "/bindings", "GET", {})
+                self.assertEqual(len(devices), 2)
+                authenticate(recovered, tx, "Bearer " + t)
+                first = tx.binding["id"]
+                review(
+                    recovered,
+                    tx,
+                    admin,
+                    path + "/bindings/" + first,
+                    "PUT",
+                    dict(expected_version=1, decision="keep"),
+                )
+                self.assertEqual(
+                    review(
+                        recovered,
+                        tx,
+                        admin,
+                        path + "/confirmations",
+                        "POST",
+                        dict(expected_version=2),
+                    ),
+                    dict(kept=1, rebind=1),
+                )
+            create_app(recovered)
+            with recovered.tx() as tx:
+                authenticate(recovered, tx, "Bearer " + t)
 
     def test_recovery(self):
         self.register("甲")

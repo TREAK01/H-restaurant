@@ -144,6 +144,12 @@ def routes(route):
         q = tx.params.get("q", "").casefold()
         result = []
         for r in tx.query("select * from recipe where retired_at is null"):
+            if tx.params.get("favorite") == "true" and not tx.first(
+                "select 1 from favorite where member_id=? and recipe_id=?",
+                tx.mid,
+                r["id"],
+            ):
+                continue
             v = view(tx, r)
             if tx.params.get("category_id", v["category_id"]) != v["category_id"]:
                 continue

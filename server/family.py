@@ -1,8 +1,9 @@
 from datetime import datetime
 from zoneinfo import ZoneInfo
-from store import check, public, version, iso
-from identity import member
+
 from catalog import fields
+from identity import member
+from store import check, iso, public, version
 
 
 def local(tx):
@@ -15,6 +16,25 @@ def active(tx):
             "select m.* from member m join account a on m.account_id=a.id where a.status='active'"
         )
     )
+
+
+def refresh_people(tx):
+    from meals import count
+    from shopping import sync
+
+    for r in list(tx.query("select * from meal where state in ('open','confirmed')")):
+        sync(tx, r["id"], count(tx, r))
+        updated = tx.update("meal", r)
+        tx.add(
+            "event",
+            event_type="changed",
+            object_type="meals",
+            object_id=r["id"],
+            object_version=updated["row_version"],
+            occurred_at=tx.t,
+            payload="{}",
+            state="done",
+        )
 
 
 def chef(tx, mid, day):
@@ -67,6 +87,32 @@ def preference(r):
 
 
 def routes(route):
+    @route("PUT", "me/channels/{provider}")
+    def channel(tx, b, p):
+        import base64
+
+        from cryptography.fernet import Fernet
+
+        check(0 < len(p["provider"]) <= 64 and 0 < len(b["endpoint_secret"]) <= 8192)
+        cipher = Fernet(base64.urlsafe_b64encode(bytes.fromhex(tx.channel_key)))
+        value = cipher.encrypt(b["endpoint_secret"].encode()).decode()
+        r = tx.first(
+            "select * from channel where binding_id=? and provider=? and disabled_at is null",
+            tx.binding["id"],
+            p["provider"],
+        )
+        if r:
+            return dict(
+                version=tx.update("channel", r, endpoint_secret=value)["row_version"]
+            )
+        tx.add(
+            "channel",
+            binding_id=tx.binding["id"],
+            provider=p["provider"],
+            endpoint_secret=value,
+        )
+        return dict(version=1)
+
     @route("GET", "members")
     def members(tx, b, p):
         return [member(tx, r) for r in active(tx)]

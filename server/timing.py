@@ -1,8 +1,9 @@
-from datetime import date, timedelta, datetime
+from datetime import date, datetime, timedelta
 from hashlib import sha256
-from family import local
-from store import check, version, encode
+
 from catalog import visible
+from family import local
+from store import check, encode, version
 
 SLOTS = ("breakfast", "lunch", "dinner")
 
@@ -68,6 +69,16 @@ def affected(tx, s):
 def rotate(tx):
     s = tx.get("schedule", "family")
     for r, state in list(affected(tx, s)):
+        tx.add(
+            "event",
+            event_type="changed",
+            object_type="meals",
+            object_id=r["id"],
+            object_version=r["row_version"] + 1,
+            occurred_at=tx.t,
+            payload="{}",
+            state="done",
+        )
         finish(tx, r, state, "rotation", True)
     ids = []
     for day, key in pair(tx, s):
@@ -141,10 +152,13 @@ def preview(tx, b):
         )
         for r, state in affected(tx, b)
     ]
+    rows.sort(key=lambda row: row["meal_id"])
     digest = sha256(
         encode(
             [
                 tx.mid,
+                pair(tx, current),
+                pair(tx, b),
                 {k: v for k, v in b.items() if k not in ("preview_id", "confirmed")},
                 rows,
             ]

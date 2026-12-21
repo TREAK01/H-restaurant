@@ -1,13 +1,19 @@
 """Local-only backup, offline recovery and background rotation."""
 
-import asyncio, json, logging, shutil, sqlite3, hashlib
+import asyncio
+import hashlib
+import json
+import logging
+import shutil
+import sqlite3
 from contextlib import asynccontextmanager, closing
 from datetime import timedelta
 from pathlib import Path
+
 from family import local
-from store import Store, uid, DAY, encode, check
-from timing import rotate
 from identity import revoke
+from store import DAY, Store, check, encode, uid
+from timing import rotate
 
 
 def checksum(path):
@@ -101,6 +107,9 @@ def snapshot(s, scheduled=False):
 def cleanup(s):
     with s.tx() as tx:
         rotate(tx)
+        from shopping import expire_orders
+
+        expire_orders(tx)
         tx.query(
             "update photo set expired_at=?,updated_at=?,row_version=row_version+1 where expired_at is null and expires_at<=?",
             tx.t,
@@ -126,7 +135,7 @@ def cleanup(s):
             (s.root / "files" / key).unlink(missing_ok=True)
 
 
-def recover(s, key, target):
+def recover(s, key, target, trusted=False):
     # Never restore over an existing instance or reactivate historical credentials.
     check(len(key) == 32 and key.isalnum())
     folder = s.root / "backups" / key
@@ -134,12 +143,26 @@ def recover(s, key, target):
     target = Path(target).resolve()
     check(not target.is_relative_to(s.root) and not target.exists())
     target.mkdir(mode=0o700)
+    (target / "incomplete").touch()
     shutil.copyfile(folder / "family.sqlite", target / "family.sqlite")
     shutil.copyfile(s.root / "identity.key", target / "identity.key")
     recovered = Store(target, s.clock)
     with recovered.tx() as tx:
-        for r in list(tx.query("select * from binding where revoked_at is null")):
-            revoke(tx, r)
+        tx.query("update channel set disabled_at=? where disabled_at is null", tx.t)
+        tx.query("update delivery set state='suppressed' where state='pending'")
+        if trusted:
+            (target / "review.source").write_text(str(s.path), "utf8")
+            tx.add(
+                "backup",
+                kind="restore",
+                snapshot_key=uid(),
+                schema_version="1",
+                trigger_source="manual",
+                state="pending",
+            )
+        else:
+            for r in list(tx.query("select * from binding where revoked_at is null")):
+                revoke(tx, r)
         tx.query(
             "update code set revoked_at=?,updated_at=?,row_version=row_version+1 where used_at is null and revoked_at is null",
             tx.t,
@@ -162,6 +185,7 @@ def recover(s, key, target):
             check(checksum(target / path) == data["files"][path])
     recovered.epoch = uid()
     (target / "restore.epoch").write_text(recovered.epoch, "ascii")
+    (target / "incomplete").unlink()
     return recovered
 
 

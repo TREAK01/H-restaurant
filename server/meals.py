@@ -1,9 +1,10 @@
 from collections import defaultdict
-from catalog import fields, visible
-from family import local, active, chef, tasks, message
-from timing import rotate, book, move, finish, due
-from store import check, version, public
+
 import shopping
+from catalog import fields, visible
+from family import active, chef, local, message, tasks
+from store import check, public, version
+from timing import book, due, finish, move, rotate
 
 
 def attendees(tx, r):
@@ -287,6 +288,63 @@ def serve(tx, r, b):
     return move(tx, r, "serving", "serve", service=sid)
 
 
+def additions(tx, r, extra):
+    key = r["id"]
+    srv = tx.first(
+        "select * from service where meal_id=? and ended_at is null and cancelled_at is null",
+        key,
+    )
+    batch = tx.first(
+        "select coalesce(max(batch_no),0)+1 from plan where service_id=?", srv["id"]
+    )[0]
+    old = current(tx, key)
+    existing = {d["recipe_id"]: d["revision_id"] for d in dishes(tx, old["id"])}
+    changed = {d["recipe_id"]: d for d in extra}
+    check(len(changed) == len(extra))
+    for rid, d in changed.items():
+        rev = tx.get("revision", d["revision_id"])
+        check(
+            rev["recipe_id"] == rid
+            and rev["sealed_at"]
+            and existing.get(rid, rev["id"]) == rev["id"]
+        )
+        check((rev["portion_mode"] == "individual") == ("half_units" in d))
+        existing[rid] = rev["id"]
+    tx.update("menu", old, deactivated_at=tx.t)
+    mid = tx.add(
+        "menu",
+        meal_id=key,
+        member_id=tx.mid,
+        chef_name=tx.me["nickname"],
+        version_no=old["version_no"] + 1,
+        confirmed_at=tx.t,
+        idea_text=old["idea_text"],
+    )
+    for pos, (rid, revision) in enumerate(existing.items()):
+        did = tx.add("dish", menu_id=mid, revision_id=revision, position=pos)
+        if rid in changed:
+            d = changed[rid]
+            pid = tx.add(
+                "plan",
+                service_id=srv["id"],
+                dish_id=did,
+                batch_no=batch,
+                planned_count=srv["planned_count"],
+                total_half_units=d.get("half_units"),
+            )
+            tx.add(
+                "portion",
+                plan_id=pid,
+                member_id=tx.mid,
+                display_name=tx.me["nickname"],
+                half_units=d.get("half_units"),
+                note=d.get("note"),
+            )
+    tx.update("menu", tx.get("menu", mid), sealed_at=tx.t)
+    shopping.sync(tx, key, srv["planned_count"])
+    return tx.update("meal", r)
+
+
 def action(tx, r, b, kind):
     if kind in ("attendance", "my-votes"):
         return select(tx, r, b, kind == "attendance")
@@ -308,6 +366,9 @@ def action(tx, r, b, kind):
         check(a)
         tx.update("attendance", a, actual=b["actual"])
         return tx.update("meal", r)
+    if kind == "endings":
+        check(b["confirmed"] and not r["closed_at"])
+        return finish(tx, r, "ended", "manual")
     check(chef(tx, tx.mid, r["local_date"]), "FORBIDDEN", 403)
     if kind == "recommendations":
         check(r["state"] in ("open", "confirmed"))
@@ -340,19 +401,28 @@ def action(tx, r, b, kind):
         )
         tx.update("service", srv, cancelled_at=tx.t)
         return move(tx, r, "confirmed", "cancel_service", service=srv["id"])
-    if kind == "endings":
-        check(
-            b["confirmed"]
-            and (
-                r["state"] == "serving"
-                or r["booking_mode"] == "special"
-                and not r["closed_at"]
-            )
-        )
-        return finish(tx, r, "ended", "manual")
     if kind == "reopenings":
-        check(r["state"] == "ended" and not due(tx, r, tx.get("schedule", "family")))
-        return move(tx, r, "confirmed" if current(tx, key) else "open", "reopen")
+        check(
+            r["state"] == "ended"
+            and r["close_reason"] == "manual"
+            and not due(tx, r, tx.get("schedule", "family"))
+        )
+        check(
+            not tx.first("select 1 from meal where state='serving'"),
+            "ALREADY_SERVING",
+            409,
+        )
+        srv = tx.first(
+            "select * from service where meal_id=? and ended_at=? and cancelled_at is null order by rowid desc",
+            key,
+            r["closed_at"],
+        )
+        check(srv, "NOT_SERVED", 409)
+        tx.update("service", srv, ended_at=None)
+        return move(tx, r, "serving", "reopen", service=srv["id"])
+    if kind == "additions":
+        check(r["state"] == "serving" and b["dishes"])
+        return additions(tx, r, b["dishes"])
     raise ValueError()
 
 
@@ -361,6 +431,13 @@ def routes(route):
     def hall(tx, b, p):
         keys = rotate(tx)
         rows = [view(tx, tx.get("meal", k)) for k in keys]
+        rows.extend(
+            view(tx, r)
+            for r in tx.query(
+                "select * from meal where closed_at is null and (booking_mode='special' or cutoff_at is not null) order by local_date"
+            )
+        )
+
         return dict(
             meals=rows,
             tasks=tasks(tx),
@@ -376,12 +453,29 @@ def routes(route):
 
     @route("GET", "meals")
     def meals(tx, b, p):
-        rotate(tx)
+        current = rotate(tx)
+        scope = tx.params.get("scope")
+        check(scope in (None, "current", "future", "history", "custom", "special"))
+
+        def matches(row):
+            if tx.params.get("local_date", row["local_date"]) != row["local_date"]:
+                return False
+            if scope is None:
+                return True
+            if scope == "current":
+                return row["id"] in current
+            if row["closed_at"]:
+                return scope == "history"
+            if row["booking_mode"] == "special":
+                return scope == "special"
+            if row["cutoff_at"]:
+                return scope == "custom"
+            return scope == "future" and row["id"] not in current
+
         return [
             view(tx, r)
             for r in tx.query("select * from meal order by local_date,rowid")
-            if not tx.params.get("local_date")
-            or r["local_date"] == tx.params["local_date"]
+            if matches(r)
         ]
 
     @route("POST", "meals")
@@ -489,5 +583,6 @@ def routes(route):
         "service-cancellations",
         "endings",
         "reopenings",
+        "additions",
     ]:
         register(name, "POST")

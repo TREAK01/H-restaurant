@@ -3,7 +3,7 @@
 <h1>合家里 · 本机管理</h1><small>家庭服务器　/　仅限本机</small>
 <section id="login"><input id="name" autocomplete="username" placeholder="管理员"><input id="pass" type="password" autocomplete="current-password" placeholder="密码"><button id="enter">登录</button></section>
 <main hidden id="panel"><button id="invite">生成注册码</button><button id="refresh">刷新</button><button id="exit">退出</button>
-<section><h2>家庭成员</h2><div id="accounts"></div></section><section><h2>有效邀请</h2><div id="codes"></div></section>
+<section id="review" hidden></section><section><h2>家庭成员</h2><div id="accounts"></div></section><section><h2>有效邀请</h2><div id="codes"></div></section>
 <section><h2>保存策略</h2>新上传实拍保留月数 <input id="months" type="number" min="1"><br>备份保留天数 <input id="days" type="number" min="1"><br>每日备份时间 <input id="clock" type="time"><button id="save">保存</button></section>
 <section><input id="confirm" type="password" placeholder="敏感操作前再次输入密码"></section></main>
 <output id="result" aria-live="polite"></output>
@@ -28,6 +28,18 @@ async function submit(path,body,method='POST',verify=true){
 }
 async function refresh(){
  const settings=await api('settings')
+ const box=el('review');box.hidden=!settings.restore_id;box.replaceChildren()
+ if(settings.restore_id){
+ const root='restores/'+settings.restore_id
+ box.textContent='恢复审核 · 默认全部解绑，逐台核对后才可保留。'
+ for(const row of await api(root+'/bindings')){
+ const p=document.createElement('p')
+ p.textContent=row.nickname+' · '+row.device_label+' · '+(row.decision==='keep'?'拟保留':'拟解绑')
+ if(row.eligible||row.decision==='keep')btn(p,row.decision==='keep'?'改为解绑':'确认本人持有并保留',()=>submit(root+'/bindings/'+row.binding_id,{decision:row.decision==='keep'?'revoke':'keep',expected_version:row.version},'PUT'))
+ box.append(p)
+ }
+ btn(box,'完成审核',()=>{if(window.confirm('确认完成审核？未保留的设备需要换机码。'))return submit(root+'/confirmations',{expected_version:settings.restore_version})})
+ }
  version=settings.version
  el('months').value=settings.purchase_photo_months;el('days').value=settings.backup_days
  el('clock').value=new Date(settings.backup_minute*60000).toISOString().slice(11,16)

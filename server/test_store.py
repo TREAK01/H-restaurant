@@ -1,4 +1,7 @@
-import tempfile, unittest, sqlite3
+import sqlite3
+import tempfile
+import unittest
+
 from store import Store
 
 

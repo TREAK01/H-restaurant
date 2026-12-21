@@ -1,6 +1,8 @@
 from collections import defaultdict
+
+from catalog import fields, visible
+from family import local
 from store import check, public, version
-from catalog import visible, fields
 
 
 def latest(tx, key):
@@ -47,6 +49,22 @@ def sync(tx, meal, people):
             if rev["portion_mode"] == "shared"
             else sum(v["half_units"] or 0 for v in rows)
         )
+        if dish:
+            plans = list(
+                tx.query(
+                    "select p.* from plan p join service s on s.id=p.service_id join dish d on d.id=p.dish_id where s.meal_id=? and s.ended_at is null and s.cancelled_at is null and d.revision_id=?",
+                    meal,
+                    rev["id"],
+                )
+            )
+            if plans:
+                halves = sum(
+                    p["total_half_units"]
+                    or (
+                        p["planned_count"] * 2 if rev["portion_mode"] == "shared" else 0
+                    )
+                    for p in plans
+                )
         for part in tx.query(
             "select * from part where revision_id=? and purpose='ingredient'", rev["id"]
         ):
@@ -170,6 +188,22 @@ def item_view(tx, r):
 
 
 def mark(tx, r, b, batch=None):
+    if r["meal_id"]:
+        from timing import due
+
+        m = tx.get("meal", r["meal_id"])
+        check(
+            not m["closed_at"] and not due(tx, m, tx.get("schedule", "family")),
+            "MEAL_CLOSED",
+            409,
+        )
+    elif r["status"] not in ("bought", "available"):
+        check(
+            tx.first("select due_date from custom where item_id=?", r["id"])[0]
+            >= local(tx).date().isoformat(),
+            "ORDER_EXPIRED",
+            409,
+        )
     version(r, b)
     check(
         not r["archived_at"] and latest(tx, r["id"])["id"] == b["demand_id"],
@@ -226,14 +260,29 @@ def mark(tx, r, b, batch=None):
     return item_view(tx, tx.update("item", r, status=new, review_needed=0))
 
 
+def expire_orders(tx):
+    for c in list(
+        tx.query(
+            "select c.* from custom c join item i on i.id=c.item_id where i.archived_at is null and i.status not in ('bought','available') and c.due_date<?",
+            local(tx).date().isoformat(),
+        )
+    ):
+        tx.update("custom", c, archive_reason="expired")
+        tx.update("item", tx.get("item", c["item_id"]), archived_at=tx.t)
+
+
 def routes(route):
     @route("GET", "items")
     def items(tx, b, p):
+        from timing import rotate
+
+        rotate(tx)
+        expire_orders(tx)
         meal = tx.params.get("meal_id")
         return [
             item_view(tx, r)
             for r in tx.query(
-                "select * from item where archived_at is null and (? is null or meal_id=?) order by stage='pending',rowid",
+                "select * from item where archived_at is null and ((? is null and (meal_id is null or exists(select 1 from meal where id=item.meal_id and closed_at is null))) or meal_id=?) order by stage='pending',rowid",
                 meal,
                 meal,
             )
@@ -280,6 +329,7 @@ def routes(route):
             view = item_view(tx, r)
             if (
                 r["archived_at"]
+                or (r["meal_id"] and tx.get("meal", r["meal_id"])["closed_at"])
                 or view["operation_id"] != x["id"]
                 or view["demand_id"] != x["demand_id"]
             ):
@@ -300,13 +350,15 @@ def routes(route):
 
     @route("GET", "custom-orders")
     def orders(tx, b, p):
+        expire_orders(tx)
+        archived = tx.params.get("archived") == "true"
         return [
             dict(
                 **public(r, "unit_id", "status"),
                 **fields(c, "name", "amount_scaled", "due_date", "note", "member_id"),
             )
             for c in tx.query("select * from custom")
-            if (r := tx.get("item", c["item_id"]))["archived_at"] is None
+            if bool((r := tx.get("item", c["item_id"]))["archived_at"]) == archived
         ]
 
     @route("POST", "custom-orders")
@@ -316,6 +368,8 @@ def routes(route):
             k: b.get(k)
             for k in ("name", "amount_scaled", "unit_id", "note", "due_date")
         }
+        expire_orders(tx)
+        check(data["due_date"] >= local(tx).date().isoformat() and data["name"].strip())
         visible(tx, "unit", data["unit_id"])
         if not b.get("allow_duplicate"):
             check(
@@ -356,6 +410,22 @@ def routes(route):
         check(c and c["member_id"] == tx.mid, "FORBIDDEN", 403)
         restore = b["action"] == "restore"
         check(bool(r["archived_at"]) == restore)
+        if restore:
+            check(
+                c["archive_reason"] != "expired"
+                and c["due_date"] >= local(tx).date().isoformat(),
+                "ORDER_EXPIRED",
+                409,
+            )
+            check(
+                not tx.first(
+                    "select 1 from custom c join item i on i.id=c.item_id where i.archived_at is null and c.name=? and c.due_date=?",
+                    c["name"],
+                    c["due_date"],
+                ),
+                "POSSIBLE_DUPLICATE",
+                409,
+            )
         if not restore:
             check(
                 (b["action"] == "archive") == (r["status"] in ("bought", "available"))
