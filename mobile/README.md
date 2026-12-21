@@ -1,4 +1,10 @@
-# 合家里 · Flutter 联调 0.8.1
+# 合家里 · Flutter 0.9.0
+
+APP 直接打开家庭绑定或恢复已有会话，仅使用家庭服务器提供的数据。测试程序从 test/preview_harness.dart 加载隔离的旧界面。使用说明见[快速启动](../server/快速启动.md)。
+
+Android 发布构建读取 HEJIALI_SIGNING_STORE 和 HEJIALI_SIGNING_PASSWORD 两个环境变量。密钥别名为 hejiali。执行 flutter build apk --release 前请使用受保护的本地密钥，禁止向仓库提交签名材料或密码。
+
+以下为以往版本开发记录，旧的预览入口不适用于当前 APP。
 
 ## 0.8.1 在线操作
 
