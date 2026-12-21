@@ -7,6 +7,8 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../data/gateway.dart';
+import 'online_recipe.dart';
+import 'online_records.dart';
 
 const _vault = MethodChannel('hejiali/local');
 
@@ -27,7 +29,29 @@ class _OnlineState extends State<Online> {
   final pairing = TextEditingController(),
       code = TextEditingController(),
       name = TextEditingController();
-  final draft = <String, Data>{};
+  final drafts = <String, Map<String, Data>>{};
+  final selected = <int, String>{};
+  Map<String, Data> get draft => drafts.putIfAbsent(meal!['id'], () => {});
+  Future<void> persist() async {
+    final g = api;
+    if (g == null || !mounted) return;
+    await _vault.invokeMethod<void>(
+      'writeSession',
+      jsonEncode({
+        'pairing': g.pairing,
+        'token': g.token,
+        'epoch': g.epoch,
+        'drafts': {
+          for (final e in drafts.entries)
+            if (e.value.isNotEmpty) e.key: e.value,
+        },
+        'selected': {
+          for (final e in selected.entries) e.key.toString(): e.value,
+        },
+      }),
+    );
+  }
+
   Data? me, hall, meal, own;
   List recipes = [], items = [], categories = [];
   int tab = 0;
@@ -61,6 +85,15 @@ class _OnlineState extends State<Online> {
         checking = false;
         if (saved == null) return;
         final data = jsonDecode(saved);
+        for (final entry in (data['drafts'] as Map? ?? {}).entries) {
+          drafts[entry.key] = {
+            for (final v in (entry.value as Map).entries)
+              v.key: v.value as Data,
+          };
+        }
+        for (final entry in (data['selected'] as Map? ?? {}).entries) {
+          selected[int.parse(entry.key)] = entry.value;
+        }
         final g = Gateway(data['pairing'], token: data['token'])
           ..epoch = data['epoch'];
         api = g;
@@ -144,7 +177,8 @@ class _OnlineState extends State<Online> {
     hall = null;
     meal = null;
     own = null;
-    draft.clear();
+    drafts.clear();
+    selected.clear();
     recipes = [];
     items = [];
     categories = [];
@@ -219,7 +253,7 @@ class _OnlineState extends State<Online> {
     }
   }
 
-  Future<void> load() async {
+  Future<void> load({int? next, String? desired}) async {
     final g = api!;
     if (me == null) {
       await g.verify();
@@ -232,7 +266,14 @@ class _OnlineState extends State<Online> {
       await g.call('sessions/current/renewals', body: {});
     }
     final h = await g.call('hall') as Data;
-    final key = meal?['id'] ?? h['default_order_meal_id'];
+    final destination = next ?? tab;
+    final options = (h['meals'] as List).map((m) => m['id']).toSet();
+    final wanted = desired ?? selected[destination];
+    final key = options.contains(wanted)
+        ? wanted
+        : destination == 1
+        ? h['default_order_meal_id']
+        : h['current_meal_id'];
     final result = await Future.wait([
       g.call('meals/$key'),
       g.call('meals/$key/my-votes'),
@@ -242,6 +283,9 @@ class _OnlineState extends State<Online> {
       g.call('meals/$key/photos'),
     ]);
     if (!mounted || api != g) return;
+    tab = destination;
+    selected[tab] = key;
+    drafts.removeWhere((id, _) => !options.contains(id));
     me = user;
     hall = h;
     meal = result[0];
@@ -353,16 +397,36 @@ class _OnlineState extends State<Online> {
   String get path => 'meals/${meal!['id']}';
   List get votes => meal!['votes'];
   Future<void> changeMeal(dynamic row) async {
-    if (draft.isNotEmpty && !await confirm('丢弃未提交的点餐？', '取消可继续编辑本餐。')) return;
-    final old = meal;
-    meal = row;
-    try {
-      await load();
-      draft.clear();
-    } catch (_) {
-      meal = old;
-      rethrow;
+    if (row['id'] == meal!['id']) return;
+    if (tab == 1 && draft.isNotEmpty) {
+      final keep = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('保留本餐草稿？'),
+          content: const Text('保留后可切回本餐继续点菜。草稿不会自动提交。'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('取消'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('丢弃'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('保留'),
+            ),
+          ],
+        ),
+      );
+      if (keep == null) return;
+      if (!keep) {
+        draft.clear();
+      }
     }
+    await load(desired: row['id']);
+    await persist();
   }
 
   List<Widget> dashboard() => [
@@ -407,6 +471,53 @@ class _OnlineState extends State<Online> {
               ),
       ),
   ];
+  Future<void> editRecipe(Data? source) async {
+    final units = await api!.call('units') as List;
+    if (categories.isEmpty ||
+        source != null &&
+            !categories.any((c) => c['id'] == source['category_id'])) {
+      throw const FamilyFailure('CATEGORY_UNAVAILABLE');
+    }
+    if (!mounted) return;
+    final result = await Navigator.push<Data>(
+      context,
+      MaterialPageRoute(
+        builder: (_) =>
+            OnlineRecipe(categories: categories, units: units, recipe: source),
+      ),
+    );
+    if (result != null && mounted) {
+      await write(
+        source == null ? 'recipes' : "recipes/${source['id']}/revisions",
+        result,
+      );
+    }
+  }
+
+  Future<void> records(bool history) async {
+    final rows = await api!.call(history ? 'meals' : 'me/messages') as List;
+    if (!mounted) return;
+    await Navigator.push<void>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => FamilyRecords(
+          client: api!,
+          history: history,
+          rows: history
+              ? rows
+                    .where((r) => ['ended', 'expired'].contains(r['state']))
+                    .toList()
+                    .reversed
+                    .toList()
+              : rows,
+        ),
+      ),
+    );
+    if (mounted) {
+      await load();
+    }
+  }
+
   List<Widget> order() {
     final mine = {for (final x in own!['votes']) x['recipe_id']: x};
     final open = ['open', 'confirmed'].contains(meal!['state']);
@@ -415,34 +526,7 @@ class _OnlineState extends State<Online> {
         Wrap(
           spacing: 8,
           children: [
-            button('新建菜谱', () async {
-              final n = await ask('菜名');
-              if (n == null || !mounted) return;
-              final individual = await confirm('按份点餐？', '确认按个人份数统计，取消则作为共享菜。');
-              if (!mounted) return;
-              final ingredient = await ask('主要食材（取消可跳过）');
-              if (!mounted) return;
-              final amount = ingredient == null
-                  ? null
-                  : await ask('每人用量（克，可跳过）');
-              final grams = double.tryParse(amount ?? '');
-              await write('recipes', {
-                'name': n,
-                'category_id': categories.first['id'],
-                'portion_mode': individual ? 'individual' : 'shared',
-                'parts': [
-                  if (ingredient != null)
-                    {
-                      'ingredient_text': ingredient,
-                      'purpose': 'ingredient',
-                      if (grams != null) ...{
-                        'unit_id': 'g',
-                        'amount_scaled': (grams * 1000).round(),
-                      },
-                    },
-                ],
-              });
-            }),
+            button('新建菜谱', () => editRecipe(null)),
             button('随心菜', () async {
               final t = await ask('这顿吃什么');
               if (t != null) {
@@ -457,6 +541,47 @@ class _OnlineState extends State<Online> {
       for (final r in recipes)
         Card(
           child: ListTile(
+            onLongPress: busy ? null : () => run(() => editRecipe(r)),
+            onTap: busy
+                ? null
+                : () => run(() async {
+                    final units = await api!.call('units') as List;
+                    if (!mounted) return;
+                    final edit = await showDialog<bool>(
+                      context: context,
+                      builder: (ctx) => AlertDialog(
+                        title: Text(r['name']),
+                        content: SingleChildScrollView(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              for (final p in r['parts'])
+                                Text(
+                                  "${p['purpose'] == 'ingredient' ? '食材' : '调味料'} · ${p['ingredient_text']} ${quantity(p['amount_scaled'])}${units.where((u) => u['id'] == p['unit_id']).firstOrNull?['symbol'] ?? ''}",
+                                ),
+                              if (r['instructions'] != '')
+                                Text(r['instructions']),
+                              if (r['notes'] != '') Text(r['notes']),
+                            ],
+                          ),
+                        ),
+                        actions: [
+                          TextButton(
+                            onPressed: () => Navigator.pop(ctx),
+                            child: const Text('关闭'),
+                          ),
+                          TextButton(
+                            onPressed: () => Navigator.pop(ctx, true),
+                            child: const Text('编辑菜谱'),
+                          ),
+                        ],
+                      ),
+                    );
+                    if (edit == true && mounted) {
+                      await editRecipe(r);
+                    }
+                  }),
             title: Text(r['name']),
             subtitle: Text(
               '${votes.where((v) => v['recipe_id'] == r['id']).length} 票 · ${mine.containsKey(r['id'])
@@ -478,6 +603,7 @@ class _OnlineState extends State<Online> {
                             final id = r['id'];
                             if (draft.containsKey(id)) {
                               setState(() => draft.remove(id));
+                              await run(persist);
                               return;
                             }
                             int? halves;
@@ -501,6 +627,7 @@ class _OnlineState extends State<Online> {
                                   'half_units': ?halves,
                                 },
                               );
+                              await run(persist);
                             }
                           },
                   )
@@ -518,6 +645,7 @@ class _OnlineState extends State<Online> {
             },
           );
           draft.clear();
+          await persist();
           await load();
         }),
     ];
@@ -568,6 +696,64 @@ class _OnlineState extends State<Online> {
   }
 
   List<Widget> shopping() => [
+    for (final rows in jointPurchases(items, meal!['id']).values)
+      Card(
+        child: ListTile(
+          title: Text("跨餐采购 · ${rows.first['ingredient_text']}"),
+          subtitle: Text(
+            "${rows.length} 餐共 ${quantity(rows.fold<num>(0, (a, v) => a + (v['amount_scaled'] as num)))}${rows.first['unit_id'] ?? ''}",
+          ),
+          trailing: button('合并购买', () async {
+            final meals = await api!.call('meals') as List;
+            final details = [
+              for (final i in rows)
+                for (final m in meals)
+                  if (m['id'] == i['meal_id'])
+                    "${m['local_date']} ${m['slot_label']} · ${quantity(i['amount_scaled'])}${i['unit_id'] ?? ''}",
+            ];
+            if (await confirm(
+              "确认已购买${rows.first['ingredient_text']}？",
+              details.join('\n'),
+            )) {
+              final result = await api!.call(
+                'batches',
+                body: {
+                  'items': [
+                    for (final i in rows)
+                      {
+                        'item_id': i['id'],
+                        'demand_id': i['demand_id'],
+                        'expected_version': i['version'],
+                      },
+                  ],
+                },
+              );
+              final id = result['batch_id'];
+              if (mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: const Text('已合并购买'),
+                    action: SnackBarAction(
+                      label: '撤销',
+                      onPressed: () {
+                        if (mounted && !busy) {
+                          run(
+                            () => write('batches/$id/reversals', {
+                              'confirmed': true,
+                            }),
+                          );
+                        }
+                      },
+                    ),
+                  ),
+                );
+              }
+              await load();
+            }
+          }),
+        ),
+      ),
+
     if (photos.isNotEmpty)
       Wrap(
         children: [
@@ -627,8 +813,128 @@ class _OnlineState extends State<Online> {
         ),
       ),
   ];
+  Future<void> settings() async {
+    final diets = await api!.call('me/diets');
+    final prefs = await api!.call('me/preferences') as List;
+    final current = prefs.where((x) => x['topic'] == 'meal').firstOrNull;
+    if (!mounted) return;
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const ListTile(title: Text('家庭设置')),
+              for (final entry in {
+                'diet': '忌口 · ${diets['keywords'].join('、')}',
+                'category': '添加菜品分类',
+                'unit': '添加计量单位',
+                'slot': '添加用餐类型',
+                'notify': '本机餐次提醒偏好',
+              }.entries)
+                ListTile(
+                  title: Text(entry.value),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.pop(ctx, entry.key),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (!mounted || choice == null) return;
+    if (choice == 'notify') {
+      final mode = await showDialog<String>(
+        context: context,
+        builder: (ctx) => SimpleDialog(
+          title: const Text('提醒偏好（系统推送尚未接入）'),
+          children: [
+            for (final e in {
+              'normal': '正常',
+              'quiet': '静默',
+              'inbox': '仅站内',
+            }.entries)
+              SimpleDialogOption(
+                onPressed: () => Navigator.pop(ctx, e.key),
+                child: Text(
+                  '${e.value}${e.key == current?['mode'] ? ' ✓' : ''}',
+                ),
+              ),
+          ],
+        ),
+      );
+      if (mode != null) {
+        await write('me/preferences', {
+          'topic': 'meal',
+          'mode': mode,
+          'expected_version': current?['version'] ?? 0,
+        }, method: 'PUT');
+      }
+      return;
+    }
+    final value = await ask(
+      {
+        'diet': '忌口以逗号分隔，输入“无”清空',
+        'category': '菜品分类名称',
+        'unit': '单位名称',
+        'slot': '用餐类型名称',
+      }[choice]!,
+    );
+    if (value == null) return;
+    switch (choice) {
+      case 'diet':
+        await write('me/diets', {
+          'keywords': value == '无'
+              ? []
+              : value
+                    .split(RegExp('[,，、]'))
+                    .map((x) => x.trim())
+                    .where((x) => x.isNotEmpty)
+                    .toSet()
+                    .toList(),
+          'expected_version': diets['version'],
+        }, method: 'PUT');
+      case 'category':
+        await write('categories', {
+          'label': value,
+          'sort_order': categories.length,
+        });
+      case 'unit':
+        await write('units', {'symbol': value});
+      case 'slot':
+        await write('slots', {
+          'kind': 'custom',
+          'label': value,
+          'duration_min': 60,
+        });
+    }
+  }
+
   List<Widget> profile() => [
     ListTile(title: Text(me!['nickname']), subtitle: Text(api!.origin.host)),
+    Card(
+      child: Column(
+        children: [
+          ListTile(
+            leading: const Icon(Icons.mail_outline),
+            title: Text("消息中心 · ${hall!['unread_count']} 条未读"),
+            onTap: busy ? null : () => run(() => records(false)),
+          ),
+          ListTile(
+            leading: const Icon(Icons.history),
+            title: const Text('历史餐次'),
+            onTap: busy ? null : () => run(() => records(true)),
+          ),
+          ListTile(
+            leading: const Icon(Icons.tune),
+            title: const Text('设置'),
+            onTap: busy ? null : () => run(settings),
+          ),
+        ],
+      ),
+    ),
     for (final role in ['chef', 'buyer'])
       SwitchListTile(
         title: Text(role == 'chef' ? '掌勺' : '采购员'),
@@ -718,7 +1024,12 @@ class _OnlineState extends State<Online> {
       bottomNavigationBar: ready
           ? NavigationBar(
               selectedIndex: tab,
-              onDestinationSelected: (i) => setState(() => tab = i),
+              onDestinationSelected: busy
+                  ? null
+                  : (i) => run(() async {
+                      await load(next: i);
+                      await persist();
+                    }),
               destinations: const [
                 NavigationDestination(
                   icon: Icon(Icons.home_outlined),
