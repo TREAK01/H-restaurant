@@ -29,11 +29,18 @@ android {
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        create("production") {
+            storeFile = System.getenv("HEJIALI_SIGNING_STORE")?.let { file(it) }
+            storePassword = System.getenv("HEJIALI_SIGNING_PASSWORD")
+            keyAlias = "hejiali"
+            keyPassword = System.getenv("HEJIALI_SIGNING_PASSWORD")
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("production")
         }
     }
 }

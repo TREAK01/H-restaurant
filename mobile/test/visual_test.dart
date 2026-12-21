@@ -3,7 +3,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:hejiali/design/categories.dart';
 import 'package:hejiali/design/theme.dart';
-import 'package:hejiali/main.dart';
+
+import 'preview_harness.dart';
 
 void main() {
   testWidgets('分类支持键盘循环选择和减少动画', (tester) async {
@@ -56,7 +57,7 @@ void main() {
     final dispatcher = tester.platformDispatcher;
     addTearDown(dispatcher.clearPlatformBrightnessTestValue);
     await tester.pumpWidget(
-      HejialiApp(clock: () => DateTime.utc(2026, 12, 17, 19)),
+      PreviewHarness(clock: () => DateTime.utc(2026, 12, 17, 19)),
     );
     await tester.pumpAndSettle();
     await tester.tap(find.text('点餐'));

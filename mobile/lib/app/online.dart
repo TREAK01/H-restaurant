@@ -358,16 +358,16 @@ class _OnlineState extends State<Online> {
     padding: const EdgeInsets.all(18),
     children: [
       const Text(
-        '连接自己的家庭服务器',
+        '欢迎加入合家里',
         style: TextStyle(fontSize: 21, fontWeight: FontWeight.bold),
       ),
       const SizedBox(height: 12),
-      const Text('从管理员处取得家庭连接资料和一次性码。仅在核对证书指纹后继续。预览数据不会上传。'),
+      const Text('请在家庭电脑运行 start.bat。管理员在启动窗口按 B 键，或登录后台点击“生成绑定码”。'),
       const SizedBox(height: 16),
       TextField(
         controller: pairing,
         maxLines: 3,
-        decoration: const InputDecoration(labelText: '家庭连接资料（JSON）'),
+        decoration: const InputDecoration(labelText: '家庭连接资料',helperText:'从管理员处复制 pairing.json 的全部内容'),
       ),
       SwitchListTile(
         title: const Text('换机找回原身份'),
@@ -385,7 +385,7 @@ class _OnlineState extends State<Online> {
         obscureText: true,
         enableSuggestions: false,
         autocorrect: false,
-        decoration: InputDecoration(labelText: replace ? '换机码' : '注册码'),
+        decoration: InputDecoration(labelText: replace ? '换机码' : '绑定码（15 分钟内有效）'),
       ),
       const SizedBox(height: 16),
       button(replace ? '找回身份' : '加入家庭', connect),
@@ -538,6 +538,7 @@ class _OnlineState extends State<Online> {
             }),
           ],
         ),
+      if(recipes.isEmpty)const Card(child:Padding(padding:EdgeInsets.all(24),child:Text('家庭菜谱还是空的。点击“新建菜谱”添加第一道菜。'))),
       for (final r in recipes)
         Card(
           child: ListTile(
@@ -965,7 +966,7 @@ class _OnlineState extends State<Online> {
     final ready = me != null;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('家庭服务器'),
+        title: Text(ready?const ['大厅','点餐','厨房','采购','我的'][tab]:'合家里'),
         actions: [
           if (api != null)
             IconButton(

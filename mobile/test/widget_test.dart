@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:hejiali/main.dart';
+
+import 'preview_harness.dart';
 
 DateTime evening() => DateTime.utc(2026, 12, 17, 19);
 void main() {
@@ -8,7 +9,7 @@ void main() {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    await tester.pumpWidget(const HejialiApp(clock: evening));
+    await tester.pumpWidget(const PreviewHarness(clock: evening));
     await tester.pumpAndSettle();
     Future<void> tap(String label) async {
       await tester.tap(find.text(label).last);
@@ -44,7 +45,7 @@ void main() {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    await tester.pumpWidget(const HejialiApp(clock: evening));
+    await tester.pumpWidget(const PreviewHarness(clock: evening));
     await tester.pumpAndSettle();
     Future<void> tap(String label) async {
       final button = find.text(label).last;
@@ -92,7 +93,7 @@ void main() {
     expect(find.text('标为已买'), findsOneWidget);
   });
   testWidgets('分类、搜索、推荐和随心菜', (tester) async {
-    await tester.pumpWidget(const HejialiApp(clock: evening));
+    await tester.pumpWidget(const PreviewHarness(clock: evening));
     await tester.pumpAndSettle();
     Future<void> tap(String label) async {
       await tester.tap(find.text(label).last);
@@ -116,7 +117,7 @@ void main() {
     expect(find.textContaining('今天烤年糕'), findsOneWidget);
   });
   testWidgets('新建菜谱、添加食材、检查详情与长按编辑', (tester) async {
-    await tester.pumpWidget(const HejialiApp(clock: evening));
+    await tester.pumpWidget(const PreviewHarness(clock: evening));
     await tester.pumpAndSettle();
     Future<void> tap(String label) async {
       await tester.tap(find.text(label).last);
@@ -144,7 +145,7 @@ void main() {
     expect(find.text('青豆焖饭'), findsOneWidget);
   });
   testWidgets('登记二次确认、取消与移除点菜', (tester) async {
-    await tester.pumpWidget(const HejialiApp(clock: evening));
+    await tester.pumpWidget(const PreviewHarness(clock: evening));
     await tester.pumpAndSettle();
     Future<void> tap(String label) async {
       await tester.tap(find.text(label).last);
@@ -166,7 +167,7 @@ void main() {
     expect(find.textContaining('1 人在家吃'), findsOneWidget);
   });
   testWidgets('取消草稿切换不会创建空活动', (tester) async {
-    await tester.pumpWidget(const HejialiApp(clock: evening));
+    await tester.pumpWidget(const PreviewHarness(clock: evening));
     await tester.pumpAndSettle();
     Future<void> tap(String label) async {
       await tester.tap(find.text(label).last);
@@ -188,7 +189,7 @@ void main() {
     expect(find.textContaining('临时宴请'), findsNothing);
   });
   testWidgets('创建特别活动与手动结束', (tester) async {
-    await tester.pumpWidget(const HejialiApp(clock: evening));
+    await tester.pumpWidget(const PreviewHarness(clock: evening));
     await tester.pumpAndSettle();
     Future<void> tap(String label) async {
       await tester.tap(find.text(label).last);
@@ -220,7 +221,7 @@ void main() {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    await tester.pumpWidget(const HejialiApp(clock: evening));
+    await tester.pumpWidget(const PreviewHarness(clock: evening));
     await tester.pumpAndSettle();
     Future<void> tap(String label) async {
       final f = find.text(label).last;
@@ -259,7 +260,7 @@ void main() {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    await tester.pumpWidget(const HejialiApp(clock: evening));
+    await tester.pumpWidget(const PreviewHarness(clock: evening));
     await tester.pumpAndSettle();
     Future<void> tap(String label) async {
       final f = find.text(label).last;
@@ -300,7 +301,7 @@ void main() {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    await tester.pumpWidget(const HejialiApp(clock: evening));
+    await tester.pumpWidget(const PreviewHarness(clock: evening));
     await tester.pumpAndSettle();
     Future<void> tap(Finder f) async {
       await tester.ensureVisible(f);
@@ -333,7 +334,7 @@ void main() {
         tester.platformDispatcher.textScaleFactorTestValue = 2;
         addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
       }
-      await tester.pumpWidget(const HejialiApp(clock: evening));
+      await tester.pumpWidget(const PreviewHarness(clock: evening));
       await tester.pumpAndSettle();
       for (final label in ['点餐', '厨房', '采购', '我的', '大厅']) {
         await tester.tap(

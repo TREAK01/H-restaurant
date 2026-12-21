@@ -1,7 +1,6 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart';
-import 'package:hejiali/app/online.dart';
+import 'package:hejiali/main.dart';
 import 'package:hejiali/data/gateway.dart';
 
 void main() {
@@ -35,9 +34,13 @@ void main() {
       return null;
     });
     addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
-    await tester.pumpWidget(const MaterialApp(home: Online()));
+    await tester.pumpWidget(const HejialiApp());
     await tester.pumpAndSettle();
     expect(find.text('昵称'), findsOneWidget);
+    expect(find.text('绑定码（15 分钟内有效）'), findsOneWidget);
+    expect(find.textContaining('预览'), findsNothing);
+    expect(find.textContaining('小林'), findsNothing);
+    expect(find.textContaining('白米饭'), findsNothing);
     await tester.tap(find.text('换机找回原身份'));
     await tester.pumpAndSettle();
     expect(find.text('昵称'), findsNothing);
