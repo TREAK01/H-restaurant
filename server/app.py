@@ -5,7 +5,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 from fastapi.concurrency import run_in_threadpool
 from jsonschema import Draft7Validator, FormatChecker
-import changes, photos
+import changes, photos, maintenance
 import identity, catalog, family, meals, timing, shopping
 from store import Store, ROOT, Problem, check, uid, iso, encode, DAY
 
@@ -101,7 +101,11 @@ def perform(s, tx, method, path, fn, headers, body, params):
 def create_app(store=None):
     s = store or Store()
     app = FastAPI(
-        openapi_url=None, docs_url=None, redoc_url=None, redirect_slashes=False
+        lifespan=maintenance.lifespan(s),
+        openapi_url=None,
+        docs_url=None,
+        redoc_url=None,
+        redirect_slashes=False,
     )
     attempts = Attempts()
 
@@ -194,6 +198,7 @@ def create_app(store=None):
                                         request_id=rid,
                                         server_time=iso(tx.t),
                                         family_timezone="Asia/Shanghai",
+                                        restore_epoch=s.epoch,
                                     ),
                                 ),
                                 status_code=status,

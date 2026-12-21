@@ -127,6 +127,8 @@ class Store:
             with keyfile.open("xb") as f:
                 f.write(secrets.token_bytes(32))
             keyfile.chmod(0o600)
+        epoch = self.root / "restore.epoch"
+        self.epoch = epoch.read_text("ascii") if epoch.exists() else "initial"
         self.secret = keyfile.read_bytes()
         if len(self.secret) != 32:
             raise RuntimeError("Invalid household key")
