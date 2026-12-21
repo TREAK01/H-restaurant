@@ -4,6 +4,7 @@
 /server/data/
 /server/uploads/
 /server/instance/
+/server/instance-*/
 *.db
 *.sqlite*
 *.db-wal
