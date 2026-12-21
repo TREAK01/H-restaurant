@@ -1,5 +1,6 @@
 import Flutter
 import UIKit
+import Security
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
@@ -18,6 +19,32 @@ import UIKit
     let channel = FlutterMethodChannel(name: "hejiali/local", binaryMessenger: registrar.messenger())
     channel.setMethodCallHandler { [weak self] call, reply in
       guard let self = self else { return }
+      if ["readSession", "writeSession", "clearSession"].contains(call.method) {
+        var query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "com.treak01.hejiali.session", kSecAttrAccount as String: "family"]
+        var status: OSStatus
+        if call.method == "readSession" {
+          query[kSecReturnData as String] = true
+          var found: CFTypeRef?
+          status = SecItemCopyMatching(query as CFDictionary, &found)
+          if status == errSecSuccess, let data = found as? Data {
+            reply(String(data: data, encoding: .utf8))
+            return
+          }
+        } else if let text = call.arguments as? String, call.method == "writeSession" {
+          let values: [String: Any] = [kSecValueData as String: Data(text.utf8),
+              kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly]
+          status = SecItemUpdate(query as CFDictionary, values as CFDictionary)
+          if status == errSecItemNotFound {
+            status = SecItemAdd(query.merging(values) { _, new in new } as CFDictionary, nil)
+          }
+        } else {
+          status = SecItemDelete(query as CFDictionary)
+        }
+        if status == errSecSuccess || status == errSecItemNotFound { reply(nil) }
+        else { reply(FlutterError(code: "vault", message: "无法访问本机凭据", details: nil)) }
+        return
+      }
       if call.method == "directory" {
         do {
           var dir = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)

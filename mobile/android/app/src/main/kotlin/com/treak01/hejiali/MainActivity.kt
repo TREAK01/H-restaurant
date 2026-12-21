@@ -23,6 +23,14 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(engine)
         MethodChannel(engine.dartExecutor.binaryMessenger, "hejiali/local").setMethodCallHandler { call, reply ->
             when (call.method) {
+                "readSession", "writeSession", "clearSession" -> try {
+                    val vault = SessionVault(noBackupFilesDir)
+                    when (call.method) {
+                        "readSession" -> reply.success(vault.read())
+                        "writeSession" -> { vault.write(call.arguments as String); reply.success(null) }
+                        else -> { vault.clear(); reply.success(null) }
+                    }
+                } catch (_: Exception) { reply.error("vault", "无法访问本机凭据", null) }
                 "directory" -> reply.success(noBackupFilesDir.absolutePath)
                 "camera", "gallery" -> {
                     if (pending != null) {

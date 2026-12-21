@@ -1,4 +1,5 @@
 import 'planning.dart';
+import 'online.dart';
 
 import 'package:material_ui/material_ui.dart';
 
@@ -282,6 +283,14 @@ Widget settingsPanel(BuildContext context, PreviewSession s) => Card(
 );
 Widget profileActions(BuildContext context, PreviewSession s) => Wrap(
   children: [
+    TextButton.icon(
+      onPressed: () => Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => const Online()),
+      ),
+      icon: const Icon(Icons.dns_outlined),
+      label: const Text('家庭服务器'),
+    ),
     TextButton.icon(
       onPressed: () => _edit(context, s),
       icon: const Icon(Icons.edit_outlined),
