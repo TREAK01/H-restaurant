@@ -5,7 +5,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 from fastapi.concurrency import run_in_threadpool
 from jsonschema import Draft7Validator, FormatChecker
-import identity
+import identity, catalog, family, meals, timing, shopping
 from store import Store, ROOT, Problem, check, uid, iso, encode, DAY
 
 contract = json.loads((ROOT / "api/openapi.json").read_text("utf-8-sig"))
@@ -191,5 +191,6 @@ def create_app(store=None):
 
     for path in ("connection", "registrations", "replacements"):
         route("GET" if path == "connection" else "POST", path)(None)
-    identity.routes(route)
+    for module in (identity, catalog, family, timing, shopping, meals):
+        module.routes(route)
     return app
