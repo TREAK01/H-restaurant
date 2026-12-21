@@ -6,15 +6,21 @@ import json
 import os
 import secrets
 import sqlite3
+import sys
 import time
 from contextlib import closing, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = (
+    Path(sys._MEIPASS)
+    if getattr(sys, "frozen", False)
+    else Path(__file__).resolve().parent.parent
+)
+BASE = Path(sys.executable).parent if getattr(sys, "frozen", False) else ROOT
 SCHEMA = ROOT / "docs/03-数据库设计/schema-v1.sql"
-DEFAULT = Path(os.getenv("HEJIALI_HOME", ROOT / "server/instance")).resolve()
+DEFAULT = Path(os.getenv("HEJIALI_HOME", BASE / "server/instance")).resolve()
 DAY = 86400000
 
 

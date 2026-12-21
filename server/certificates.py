@@ -33,6 +33,14 @@ def issue_tls(folder, host):
             .subject_name(name)
             .issuer_name(issuer)
             .public_key(k.public_key())
+            .add_extension(
+                x509.SubjectKeyIdentifier.from_public_key(k.public_key()),
+                critical=False,
+            )
+            .add_extension(
+                x509.AuthorityKeyIdentifier.from_issuer_public_key(signer.public_key()),
+                critical=False,
+            )
             .serial_number(x509.random_serial_number())
             .not_valid_before(now - timedelta(minutes=5))
             .not_valid_after(now + timedelta(days=365))
